@@ -70,6 +70,30 @@ const DEFAULT_STAKE_IDEAS = [
 const STAKE_TYPES = ["attention", "money", "social", "action"] as const;
 type StakeType = (typeof STAKE_TYPES)[number];
 
+type FullResponse = {
+  run_id: string;
+  duration_s: number;
+  total_cost_usd: number;
+  use_real_llm: boolean;
+  ideas: { id: string; text: string }[];
+  ranked_ideas: {
+    idea_id: string;
+    rank: number;
+    score: number;
+    headline: string;
+    text: string;
+    strengths: string[];
+    risks: string[];
+  }[];
+  segment_heatmap: Record<string, Record<string, Record<string, number>>>;
+  key_insights: string[];
+  confidence: string;
+  watch_outs: string[];
+  markdown_report: string;
+  markdown_path: string;
+  stage_costs: Record<string, number>;
+};
+
 type Stage4Summary = {
   round: number;
   mean_sentiment: number;
@@ -186,6 +210,22 @@ export default function Home() {
   const [eqError, setEqError] = useState<string | null>(null);
   const [eqResult, setEqResult] = useState<Stage4Response | null>(null);
 
+  const [fullCampaign, setFullCampaign] = useState(
+    "Share your pet on Instagram with #InsuredAndLoved to win a Mercedes.",
+  );
+  const [fullAlternatives, setFullAlternatives] = useState<string[]>([
+    "Insurance Co. pays your first month's premium free when you switch your motor policy and we'll send the renewal reminder in your preferred language.",
+    "Get 100 AED supermarket credit when you renew your home contents policy this month.",
+    "Read three real-customer claim stories from Sharjah families on our site, then chat with a broker on WhatsApp in Arabic or English.",
+  ]);
+  const [fullSampleSize, setFullSampleSize] = useState(80);
+  const [fullRounds, setFullRounds] = useState(4);
+  const [fullNetSize, setFullNetSize] = useState(50);
+  const [fullRunning, setFullRunning] = useState(false);
+  const [fullError, setFullError] = useState<string | null>(null);
+  const [fullResult, setFullResult] = useState<FullResponse | null>(null);
+  const [showRawMarkdown, setShowRawMarkdown] = useState(false);
+
   async function loadSummary() {
     try {
       const r = await fetch(`${API}/api/agents/summary`);
@@ -211,6 +251,36 @@ export default function Home() {
     loadSummary();
     loadRecent();
   }, []);
+
+  async function runFull() {
+    setFullRunning(true);
+    setFullError(null);
+    setFullResult(null);
+    try {
+      const r = await fetch(`${API}/api/runs/full`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          campaign_text: fullCampaign,
+          alternatives: fullAlternatives.filter((a) => a.trim().length >= 4),
+          sample_size: fullSampleSize,
+          rounds: fullRounds,
+          network_size: fullNetSize,
+        }),
+      });
+      if (!r.ok) {
+        const text = await r.text();
+        throw new Error(`HTTP ${r.status}: ${text}`);
+      }
+      const data: FullResponse = await r.json();
+      setFullResult(data);
+      loadRecent();
+    } catch (e) {
+      setFullError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setFullRunning(false);
+    }
+  }
 
   async function runStage4() {
     setEqRunning(true);
@@ -971,6 +1041,238 @@ export default function Home() {
                   </div>
                 );
               })}
+            </div>
+          )}
+        </section>
+
+        {/* Stage 5 — full pipeline + synthesis */}
+        <section>
+          <h2 className="mb-3 text-lg font-semibold">
+            Full pipeline (Stage 5 synthesis) — the CMO-ready report
+          </h2>
+          <div className="rounded-lg border border-zinc-200 bg-white p-5">
+            <p className="mb-3 text-sm text-zinc-600">
+              Runs Stage 2 (adversarial) → Stage 3 (stakes) → Stage 4 (equilibrium) → Stage 5
+              (synthesis) end-to-end against your campaign plus up to 3 control alternatives.
+              Output is a ranked Markdown report saved to{" "}
+              <code className="rounded bg-zinc-100 px-1">
+                backend/data/runs/&lt;run_id&gt;/report.md
+              </code>
+              .
+            </p>
+            <label className="text-sm font-medium text-zinc-700">Campaign idea</label>
+            <textarea
+              value={fullCampaign}
+              onChange={(e) => setFullCampaign(e.target.value)}
+              rows={2}
+              className="mt-1 w-full rounded-md border border-zinc-300 p-2 text-sm shadow-sm focus:border-zinc-900 focus:outline-none"
+            />
+            <label className="mt-3 block text-sm font-medium text-zinc-700">
+              Control alternatives ({fullAlternatives.length}/3)
+            </label>
+            <div className="mt-1 space-y-2">
+              {fullAlternatives.map((alt, i) => (
+                <div key={i} className="flex items-start gap-2">
+                  <textarea
+                    value={alt}
+                    rows={2}
+                    onChange={(e) => {
+                      const next = [...fullAlternatives];
+                      next[i] = e.target.value;
+                      setFullAlternatives(next);
+                    }}
+                    className="w-full rounded-md border border-zinc-300 p-2 text-sm shadow-sm focus:border-zinc-900 focus:outline-none"
+                  />
+                  <button
+                    onClick={() =>
+                      setFullAlternatives(fullAlternatives.filter((_, j) => j !== i))
+                    }
+                    className="mt-1 rounded px-2 py-1 text-xs text-zinc-500 hover:text-red-600"
+                  >
+                    remove
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <button
+                onClick={() =>
+                  fullAlternatives.length < 3 && setFullAlternatives([...fullAlternatives, ""])
+                }
+                disabled={fullAlternatives.length >= 3}
+                className="rounded border border-zinc-300 px-3 py-1 text-xs text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
+              >
+                + add alternative
+              </button>
+              <label className="ml-auto text-xs text-zinc-600">
+                stakes n:{" "}
+                <input
+                  type="number"
+                  min={20}
+                  max={200}
+                  value={fullSampleSize}
+                  onChange={(e) => setFullSampleSize(Number(e.target.value) || 80)}
+                  className="ml-1 w-16 rounded border border-zinc-300 px-2 py-1 text-xs"
+                />
+              </label>
+              <label className="text-xs text-zinc-600">
+                rounds:{" "}
+                <input
+                  type="number"
+                  min={2}
+                  max={6}
+                  value={fullRounds}
+                  onChange={(e) => setFullRounds(Number(e.target.value) || 4)}
+                  className="ml-1 w-12 rounded border border-zinc-300 px-2 py-1 text-xs"
+                />
+              </label>
+              <label className="text-xs text-zinc-600">
+                network:{" "}
+                <input
+                  type="number"
+                  min={10}
+                  max={80}
+                  value={fullNetSize}
+                  onChange={(e) => setFullNetSize(Number(e.target.value) || 50)}
+                  className="ml-1 w-12 rounded border border-zinc-300 px-2 py-1 text-xs"
+                />
+              </label>
+              <button
+                onClick={runFull}
+                disabled={fullRunning || fullCampaign.trim().length < 4}
+                className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-zinc-800 disabled:cursor-not-allowed disabled:bg-zinc-400"
+              >
+                {fullRunning ? "Running 4 stages…" : "Run full pipeline"}
+              </button>
+            </div>
+            {fullError && (
+              <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                {fullError}
+              </div>
+            )}
+          </div>
+
+          {fullResult && (
+            <div className="mt-4 space-y-4">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                <Stat label="Ideas" value={fullResult.ideas.length} />
+                <Stat label="Duration" value={`${fullResult.duration_s.toFixed(2)}s`} />
+                <Stat
+                  label="Stage 2"
+                  value={`$${(fullResult.stage_costs.stage2 ?? 0).toFixed(3)}`}
+                />
+                <Stat
+                  label="Stage 3+4"
+                  value={`$${(
+                    (fullResult.stage_costs.stage3 ?? 0) +
+                    (fullResult.stage_costs.stage4 ?? 0)
+                  ).toFixed(3)}`}
+                />
+                <Stat
+                  label="Total"
+                  value={`$${fullResult.total_cost_usd.toFixed(4)}`}
+                />
+              </div>
+
+              <div className="rounded-lg border border-zinc-200 bg-white p-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-700">
+                    Verdict
+                  </h3>
+                  <span className="rounded-full bg-sky-100 px-3 py-1 text-xs font-medium text-sky-900 ring-1 ring-sky-300">
+                    confidence: {fullResult.confidence}
+                  </span>
+                </div>
+                <ol className="mt-3 space-y-3">
+                  {fullResult.ranked_ideas.map((r) => (
+                    <li
+                      key={r.idea_id}
+                      className="rounded-md border border-zinc-100 bg-zinc-50 p-3"
+                    >
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-lg font-semibold text-zinc-900">
+                            #{r.rank}
+                          </span>
+                          <span className="font-mono text-xs text-zinc-500">{r.idea_id}</span>
+                          <span className="text-sm font-medium text-zinc-800">
+                            {r.headline}
+                          </span>
+                        </div>
+                        <span className="rounded bg-emerald-600 px-2 py-0.5 text-xs font-medium text-white">
+                          score {r.score.toFixed(2)}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs italic text-zinc-600">{r.text}</p>
+                      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                        <div>
+                          <div className="text-[10px] uppercase tracking-wide text-emerald-700">
+                            strengths
+                          </div>
+                          <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-zinc-700">
+                            {r.strengths.map((s, i) => (
+                              <li key={i}>{s}</li>
+                            ))}
+                          </ul>
+                        </div>
+                        <div>
+                          <div className="text-[10px] uppercase tracking-wide text-red-700">
+                            risks
+                          </div>
+                          <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-zinc-700">
+                            {r.risks.map((s, i) => (
+                              <li key={i}>{s}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+
+              <div className="grid gap-3 lg:grid-cols-2">
+                <div className="rounded-lg border border-zinc-200 bg-white p-4">
+                  <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-zinc-700">
+                    Key insights
+                  </h3>
+                  <ul className="list-disc space-y-1 pl-5 text-sm text-zinc-800">
+                    {fullResult.key_insights.map((s, i) => (
+                      <li key={i}>{s}</li>
+                    ))}
+                  </ul>
+                </div>
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">
+                  <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-amber-900">
+                    What to keep an eye on
+                  </h3>
+                  <ul className="list-disc space-y-1 pl-5 text-sm text-amber-900">
+                    {fullResult.watch_outs.map((s, i) => (
+                      <li key={i}>{s}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-zinc-200 bg-white">
+                <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-3">
+                  <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-700">
+                    Markdown report
+                  </h3>
+                  <button
+                    onClick={() => setShowRawMarkdown((v) => !v)}
+                    className="text-xs text-zinc-500 hover:text-zinc-900"
+                  >
+                    {showRawMarkdown ? "show preview" : "show raw"}
+                  </button>
+                </div>
+                <pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap p-4 text-xs leading-relaxed text-zinc-800">
+                  {fullResult.markdown_report}
+                </pre>
+                <div className="border-t border-zinc-100 px-4 py-2 text-xs text-zinc-500">
+                  saved to <code>{fullResult.markdown_path}</code>
+                </div>
+              </div>
             </div>
           )}
         </section>

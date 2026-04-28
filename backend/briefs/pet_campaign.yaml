@@ -1,0 +1,11 @@
+mode: reaction
+campaign_text: "Share your pet on Instagram with #InsuredAndLoved to win a Mercedes."
+brand_context: "Mid-tier UAE-based motor + home insurer. Brand voice: warm, slightly cheeky, family-first. Recent push to grow share among South Asian and Filipino working-age expats."
+target_segments:
+  - "south_asian_working_class"
+  - "filipino_se_asian"
+  - "arab_expat"
+alternatives:
+  - "Insurance Co. pays your first month's premium free when you switch your motor policy and we'll send the renewal reminder in your preferred language."
+  - "Read three real-customer claim stories from Sharjah families on our site, then chat with a broker on WhatsApp in Arabic or English."
+  - "Get 100 AED supermarket credit when you renew your home contents policy this month."

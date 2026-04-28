@@ -19,6 +19,7 @@ import sys
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from ..config import settings
 from ..db import get_connection, init_db
 from ..knowledge import load_knowledge
 from ..knowledge.world_state import fetch_world_state
@@ -32,6 +33,11 @@ from ..models import (
 from .stage2_adversarial import run_adversarial
 from .stage3_stakes import STAKE_TYPES, run_stakes
 from .stage4_equilibrium import run_equilibrium
+from .stage5_synthesis import (
+    run_synthesis,
+    save_report_markdown,
+    stage2_payload_from_run,
+)
 
 
 # --- DB helpers ---------------------------------------------------------------
@@ -433,12 +439,189 @@ async def run_stage4(ideas_file: str, top_n: int, rounds: int, network_size: int
     return 0
 
 
+# --- full pipeline driver -----------------------------------------------------
+
+
+async def run_full(
+    brief_file: str,
+    sample_size: int,
+    rounds: int,
+    network_size: int,
+    seed: int | None,
+) -> int:
+    """Reaction-mode end-to-end: load brief.yaml, run stages 2->3->4->5."""
+    import yaml
+
+    await init_db()
+    agents = await _load_all_agents()
+    if not agents:
+        print(
+            "No agents in DB. Run: uv run python -m uae_sim.agents.seed_db --n 200",
+            file=sys.stderr,
+        )
+        return 2
+
+    with open(brief_file, "r", encoding="utf-8") as f:
+        doc = yaml.safe_load(f)
+
+    mode = doc.get("mode", "reaction")
+    if mode != "reaction":
+        print("--full only supports reaction mode for now (Stage 1 lands in Step 9).", file=sys.stderr)
+        return 2
+
+    campaign_text = doc.get("campaign_text")
+    if not campaign_text:
+        print("brief.yaml must include campaign_text for reaction mode", file=sys.stderr)
+        return 2
+
+    # Stage 3/4 work better with multiple ideas. The brief may include
+    # `alternatives` — a hand-written control set the user wants compared
+    # against their proposed campaign.
+    alternatives = doc.get("alternatives") or []
+    ideas: list[dict] = [{"id": "idea_a", "text": campaign_text}]
+    for i, alt in enumerate(alternatives, start=2):
+        if isinstance(alt, str):
+            ideas.append({"id": f"idea_{chr(96 + i)}", "text": alt})
+        else:
+            ideas.append(
+                {"id": str(alt.get("id") or f"idea_{chr(96 + i)}"), "text": str(alt["text"])}
+            )
+
+    brief = Brief(
+        mode=RunMode.reaction,
+        campaign_text=campaign_text,
+        brand_context=doc.get("brand_context"),
+        target_segments=doc.get("target_segments"),
+    )
+    run_id = await _create_run(brief)
+    print(f"run_id={run_id}", file=sys.stderr)
+
+    kb = load_knowledge()
+    world_state = await fetch_world_state(brief)
+
+    await _log_event(
+        run_id,
+        stage="full",
+        event_type="pipeline_started",
+        payload={"n_ideas": len(ideas), "sample_size": sample_size, "rounds": rounds},
+    )
+
+    total_cost = 0.0
+
+    # Stage 2 — once per idea
+    print("Running Stage 2 (adversarial gauntlet) per idea...", file=sys.stderr)
+    s2_payload: dict[str, dict] = {}
+    for idea in ideas:
+        aggregated, details, cost = await run_adversarial(
+            idea=idea["text"], kb=kb, agents=agents, world_state=world_state, max_critics=10
+        )
+        total_cost += cost
+        s2_payload[idea["id"]] = stage2_payload_from_run(aggregated, details)
+        await _log_event(
+            run_id,
+            stage="stage2_adversarial",
+            event_type="critic_response",
+            payload={"idea_id": idea["id"], "details": details},
+        )
+        await _log_event(
+            run_id,
+            stage="stage2_adversarial",
+            event_type="stage_complete",
+            payload={"idea_id": idea["id"], **s2_payload[idea["id"]], "cost_usd": cost},
+        )
+
+    # Stage 3 — once for the full idea list
+    print("Running Stage 3 (stakes)...", file=sys.stderr)
+    s3_result, s3_detail, s3_cost = await run_stakes(
+        ideas=ideas,
+        kb=kb,
+        agents=agents,
+        world_state=world_state,
+        sample_size=sample_size,
+        seed=seed,
+    )
+    total_cost += s3_cost
+    s3_payload = {
+        "ideas": s3_detail["ideas"],
+        "rankings": s3_result.idea_rankings,
+        "by_nationality": s3_detail["by_nationality"],
+        "by_archetype": s3_detail["by_archetype"],
+    }
+    await _log_event(
+        run_id,
+        stage="stage3_stakes",
+        event_type="stage_complete",
+        payload={**s3_payload, "cost_usd": s3_cost},
+    )
+
+    # Stage 4 — for each idea
+    print("Running Stage 4 (equilibrium)...", file=sys.stderr)
+    s4_eq_result, s4_details, s4_cost = await run_equilibrium(
+        ideas=ideas,
+        kb=kb,
+        agents=agents,
+        world_state=world_state,
+        rounds=rounds,
+        network_size=network_size,
+        seed=seed,
+    )
+    total_cost += s4_cost
+    s4_payload = [
+        {k: v for k, v in d.items() if k != "agent_trajectories"} for d in s4_details
+    ]
+    await _log_event(
+        run_id,
+        stage="stage4_equilibrium",
+        event_type="stage_complete",
+        payload={"trajectories": s4_eq_result.idea_trajectories, "details": s4_payload, "cost_usd": s4_cost},
+    )
+
+    # Stage 5 — synthesis
+    print("Running Stage 5 (synthesis)...", file=sys.stderr)
+    report, syn_resp = await run_synthesis(
+        brief=brief,
+        ideas=ideas,
+        stage2=s2_payload,
+        stage3=s3_payload,
+        stage4=s4_payload,
+        world_state=world_state,
+        kb=kb,
+    )
+    total_cost += syn_resp.cost_usd
+
+    md_path = save_report_markdown(run_id, report, settings.data_dir)
+    await _log_event(
+        run_id,
+        stage="stage5_synthesis",
+        event_type="stage_complete",
+        payload={
+            "ranked_ideas": report.ranked_ideas,
+            "segment_heatmap": report.segment_heatmap,
+            "key_insights": report.key_insights,
+            "confidence": report.confidence,
+            "watch_outs": report.watch_outs,
+            "markdown_path": str(md_path),
+            "cost_usd": syn_resp.cost_usd,
+        },
+    )
+    await _complete_run(run_id, RunStatus.complete, total_cost)
+
+    print("=" * 78)
+    print(f"Full pipeline complete   total cost ${total_cost:.4f}")
+    print(f"Markdown report: {md_path}")
+    print("=" * 78)
+    print(report.markdown_report)
+    return 0
+
+
 # --- CLI ----------------------------------------------------------------------
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run a single pipeline stage in isolation.")
-    parser.add_argument("--stage", type=int, required=True, choices=[2, 3, 4], help="Stage number")
+    parser.add_argument("--stage", type=int, choices=[2, 3, 4], help="Stage number (single-stage mode)")
+    parser.add_argument("--full", action="store_true", help="Run stages 2->5 end-to-end against a brief")
+    parser.add_argument("--brief-file", type=str, help="YAML brief (used with --full)")
     parser.add_argument("--idea", type=str, help="Campaign idea text (Stage 2)")
     parser.add_argument("--ideas-file", type=str, help="YAML file with idea list (Stage 3 / 4)")
     parser.add_argument("--sample-size", type=int, default=100, help="Stage 3 sample size")
@@ -448,6 +631,14 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=None, help="RNG seed for sampling/network")
     args = parser.parse_args()
 
+    if args.full:
+        if not args.brief_file:
+            parser.error("--brief-file is required with --full")
+        return asyncio.run(
+            run_full(args.brief_file, args.sample_size, args.rounds, args.network_size, args.seed)
+        )
+    if args.stage is None:
+        parser.error("--stage or --full is required")
     if args.stage == 2:
         if not args.idea:
             parser.error("--idea is required for --stage 2")

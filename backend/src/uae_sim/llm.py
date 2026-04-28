@@ -108,6 +108,8 @@ class _MockLLM:
             return self._stakes(user_text, rng)
         if "EQUILIBRIUM TASK" in user_text:
             return self._equilibrium(user_text, rng)
+        if "SYNTHESIS TASK" in user_text:
+            return self._synthesis(user_text, rng)
         return self._generic(user_text, rng)
 
     @staticmethod
@@ -728,6 +730,367 @@ class _MockLLM:
             "sentiment_score": sentiment,
             "action_likelihood": action,
             "reasoning": reasoning,
+        }
+        return json.dumps(payload, ensure_ascii=False)
+
+    def _synthesis(self, user_text: str, rng: random.Random) -> str:
+        # ----- Extract structured data back out of the prompt -----
+        ideas: list[tuple[str, str]] = []
+        if "IDEAS UNDER REVIEW" in user_text:
+            block = user_text.split("IDEAS UNDER REVIEW", 1)[1].split("STAGE 2", 1)[0]
+            for line in block.splitlines():
+                m = re.match(r"\s*-\s*(idea_\S+)\s*::\s*(.+)", line)
+                if m:
+                    ideas.append((m.group(1), m.group(2).strip()))
+
+        # Stage 2 per-idea survival
+        s2: dict[str, dict] = {}
+        if "STAGE 2" in user_text:
+            block = user_text.split("STAGE 2", 1)[1].split("STAGE 3", 1)[0]
+            current = None
+            for line in block.splitlines():
+                m = re.match(r"\s*-\s*(idea_\S+):\s*survival\s+(\d+)/(\d+)", line)
+                if m:
+                    current = m.group(1)
+                    s2[current] = {
+                        "survival": int(m.group(2)),
+                        "total": int(m.group(3)),
+                        "objections": [],
+                        "flags": {},
+                    }
+                    continue
+                if current and "obj:" in line:
+                    s2[current]["objections"].append(line.split("obj:", 1)[1].strip())
+                elif current and "flags:" in line:
+                    flags_str = line.split("flags:", 1)[1].strip()
+                    for chunk in flags_str.split(","):
+                        chunk = chunk.strip()
+                        m2 = re.match(r"(.+?)×(\d+)", chunk)
+                        if m2:
+                            s2[current]["flags"][m2.group(1).strip()] = int(m2.group(2))
+
+        # Stage 3 overall rankings + per-nationality top action picks
+        s3_rank: dict[str, dict[str, float]] = {}
+        if "STAGE 3" in user_text:
+            block = user_text.split("STAGE 3", 1)[1].split("STAGE 4", 1)[0]
+            in_table = False
+            for line in block.splitlines():
+                if "attention" in line and "money" in line and "social" in line:
+                    in_table = True
+                    continue
+                if in_table:
+                    m = re.match(
+                        r"\s*(idea_\S+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)", line
+                    )
+                    if m:
+                        s3_rank[m.group(1)] = {
+                            "attention": float(m.group(2)),
+                            "money": float(m.group(3)),
+                            "social": float(m.group(4)),
+                            "action": float(m.group(5)),
+                        }
+                    elif line.strip() == "":
+                        in_table = False
+
+        s3_action_by_nat: dict[str, tuple[str, float]] = {}
+        if "Action share by nationality" in user_text:
+            block = user_text.split("Action share by nationality", 1)[1].split("STAGE 4", 1)[0]
+            for line in block.splitlines():
+                m = re.match(r"\s*(\S+)\s*->\s*(idea_\S+)\s*\(([\d.]+)\)", line)
+                if m:
+                    s3_action_by_nat[m.group(1)] = (m.group(2), float(m.group(3)))
+
+        # Stage 4 per-idea verdict + sentiment drift + nationality range
+        s4: dict[str, dict] = {}
+        if "STAGE 4" in user_text:
+            block = user_text.split("STAGE 4", 1)[1].split("SYNTHESIS TASK", 1)[0]
+            current = None
+            for line in block.splitlines():
+                m = re.match(
+                    r"\s*-\s*(idea_\S+):\s*r1 mean=([-+]?[\d.]+) std=([\d.]+)\s+->\s+r\d+ mean=([-+]?[\d.]+) std=([\d.]+)",
+                    line,
+                )
+                if m:
+                    current = m.group(1)
+                    s4[current] = {
+                        "r1_mean": float(m.group(2)),
+                        "r1_std": float(m.group(3)),
+                        "rN_mean": float(m.group(4)),
+                        "rN_std": float(m.group(5)),
+                        "verdict": "",
+                        "amp_kill": "",
+                        "nat_range": "",
+                    }
+                    continue
+                if current and "verdict:" in line:
+                    s4[current]["verdict"] = line.split("verdict:", 1)[1].strip()
+                elif current and "amplifiers/killers" in line:
+                    s4[current]["amp_kill"] = line.split(":", 1)[1].strip()
+                elif current and "nationality delta range" in line:
+                    s4[current]["nat_range"] = line.split(":", 1)[1].strip()
+
+        # ----- Composite scoring -----
+        def composite(idea_id: str) -> float:
+            r3 = s3_rank.get(idea_id, {})
+            r4 = s4.get(idea_id, {})
+            r2 = s2.get(idea_id, {})
+            survival_rate = (
+                r2["survival"] / max(r2["total"], 1) if r2 else 0.5
+            )
+            score = (
+                0.20 * survival_rate
+                + 0.15 * r3.get("attention", 0)
+                + 0.10 * r3.get("social", 0)
+                + 0.15 * r3.get("money", 0)
+                + 0.30 * r3.get("action", 0)
+                + 0.15 * (0.5 + r4.get("rN_mean", 0) * 0.5)  # map [-1..1] to [0..1]
+                - 0.10 * r4.get("rN_std", 0)
+            )
+            return max(0.0, min(1.0, round(score, 3)))
+
+        scored = [(composite(i[0]), i[0], i[1]) for i in ideas]
+        scored.sort(reverse=True)
+
+        # ----- Ranked-ideas payload -----
+        ranked: list[dict] = []
+        for rank, (score, idea_id, text) in enumerate(scored, start=1):
+            r2 = s2.get(idea_id, {})
+            r3 = s3_rank.get(idea_id, {})
+            r4 = s4.get(idea_id, {})
+
+            strengths: list[str] = []
+            risks: list[str] = []
+
+            if r3.get("action", 0) >= 0.4:
+                strengths.append(
+                    f"strong action share ({r3['action']:.2f}) — agents would actually click, not just notice"
+                )
+            if r3.get("attention", 0) >= 0.5:
+                strengths.append(
+                    f"high attention pull ({r3['attention']:.2f}) — wins the scroll"
+                )
+            if r3.get("money", 0) >= 0.4:
+                strengths.append(
+                    f"willingness-to-pay ({r3['money']:.2f}) holds up — value reads as concrete"
+                )
+            if r2 and r2["survival"] / max(r2["total"], 1) >= 0.7:
+                strengths.append(
+                    f"survives the critic gauntlet ({r2['survival']}/{r2['total']})"
+                )
+            if r4 and "stable" in r4.get("verdict", "").lower():
+                strengths.append("stable acceptance through Stage 4 rounds")
+
+            if r4 and "polaris" in r4.get("verdict", "").lower():
+                risks.append(
+                    f"Stage 4 verdict: {r4['verdict']}; nationality drift: {r4.get('nat_range', '')}"
+                )
+            if r4 and "fades" in r4.get("verdict", "").lower():
+                risks.append("decays through social rounds — first impression overstates appeal")
+            if r4 and "flat" in r4.get("verdict", "").lower():
+                risks.append("flat trajectory — may not generate organic word of mouth")
+            if r2 and r2["survival"] / max(r2["total"], 1) <= 0.4:
+                risks.append(
+                    f"only {r2['survival']}/{r2['total']} critics let it through — major objections live underneath"
+                )
+            if r2 and r2.get("flags"):
+                top_flag = next(iter(r2["flags"].items()), None)
+                if top_flag:
+                    risks.append(f"cultural flag dominates: {top_flag[0]} (×{top_flag[1]})")
+            if not strengths:
+                strengths.append("no obvious strength — review whether to keep in consideration")
+            if not risks:
+                risks.append("no major flags raised across stages")
+
+            # Headline string
+            verdict = (r4.get("verdict") if r4 else "") or ""
+            v = verdict.lower()
+            action_share = r3.get("action", 0)
+            if "polaris" in v:
+                headline = "Wins on first contact, splits the audience under social pressure."
+            elif "stable" in v or "acceptance" in v:
+                headline = "Lands well and holds — high-confidence pick."
+            elif "fades" in v:
+                headline = "Strong opening, weak follow-through — would underperform in the wild."
+            elif "flat" in v:
+                headline = "Doesn't move the needle — neither loved nor hated."
+            elif "broadly positive" in v:
+                headline = "Solid overall, a few segments will push back."
+            elif "drift toward consensus" in v and r4.get("rN_mean", 0) > 0.1:
+                headline = "Quietly converges to a positive read — safe but unspectacular."
+            elif "drift toward consensus" in v:
+                headline = "Drifts to neutral consensus — neither hero nor zero."
+            elif action_share >= 0.4:
+                headline = "Pulls real action — the kind of idea that converts."
+            elif action_share <= 0.05:
+                headline = "Almost nobody would actually act on this."
+            else:
+                headline = "Mid-table performer — strengths exist but so do gaps."
+
+            ranked.append(
+                {
+                    "idea_id": idea_id,
+                    "rank": rank,
+                    "score": score,
+                    "headline": headline,
+                    "text": text,
+                    "strengths": strengths[:3],
+                    "risks": risks[:3],
+                }
+            )
+
+        # ----- Segment heatmap (use stage 3 by_nationality action share if present) -----
+        seg_heatmap: dict = {"by_nationality_action": {}}
+        for nat, (top_idea, share) in s3_action_by_nat.items():
+            seg_heatmap["by_nationality_action"][nat] = {top_idea: round(share, 3)}
+
+        # ----- Insights -----
+        insights: list[str] = []
+        # Insight 1: stage 2 vs stage 4 disagreement
+        for idea_id, _, _ in scored[:3]:
+            r2 = s2.get(idea_id, {})
+            r4 = s4.get(idea_id, {})
+            if r2 and r4:
+                survives = r2["survival"] / max(r2["total"], 1)
+                if survives >= 0.6 and "polaris" in r4.get("verdict", "").lower():
+                    insights.append(
+                        f"{idea_id} cleared the critic gauntlet ({r2['survival']}/{r2['total']}) "
+                        "but polarises in Stage 4 — critics rationalised what their actual social "
+                        "circle won't tolerate."
+                    )
+                    break
+        # Insight 2: attention-vs-action gap
+        for idea_id, _, _ in scored:
+            r3 = s3_rank.get(idea_id, {})
+            if r3 and r3.get("attention", 0) - r3.get("action", 0) >= 0.5:
+                insights.append(
+                    f"{idea_id} wins attention ({r3['attention']:.2f}) but loses action "
+                    f"({r3['action']:.2f}) — eye-catching, not click-worthy. Treat as awareness, "
+                    "not conversion."
+                )
+                break
+        # Insight 3: nationality split
+        for idea_id, _, _ in scored:
+            r4 = s4.get(idea_id, {})
+            if r4 and r4.get("nat_range"):
+                insights.append(
+                    f"{idea_id} sentiment drifts unevenly across nationalities ({r4['nat_range']}) — "
+                    "segment-targeted creative will outperform a single national campaign."
+                )
+                break
+        # Insight 4: top idea recommendation
+        if scored:
+            top = scored[0]
+            insights.append(
+                f"Top recommendation: {top[1]} (score {top[0]:.2f}). It scored highest on the "
+                "weighted composite (action 30% / money 15% / survival 20% / attention 15% / "
+                "Stage 4 stability 25%)."
+            )
+        # Insight 5: dead idea
+        if scored:
+            bottom = scored[-1]
+            insights.append(
+                f"Drop {bottom[1]} (score {bottom[0]:.2f}). It does not earn the slot in the mix."
+            )
+        insights = insights[:5]
+
+        # ----- Confidence -----
+        n_ideas = len(ideas)
+        n_stages = sum(1 for x in (s2, s3_rank, s4) if x)
+        if n_stages == 3 and n_ideas >= 3:
+            confidence = "medium — three stages aligned; n=50 per Stage 4 idea limits power"
+        elif n_stages == 3:
+            confidence = "low-medium — three stages but few ideas to compare"
+        elif n_stages == 2:
+            confidence = "low — only two of three stages contributed"
+        else:
+            confidence = "low — most stages did not run"
+
+        # ----- Watch-outs -----
+        watch_outs: list[str] = []
+        for idea_id, _, _ in scored[:3]:
+            r4 = s4.get(idea_id, {})
+            if r4 and "polaris" in r4.get("verdict", "").lower():
+                watch_outs.append(
+                    f"{idea_id} could win the war room and lose the launch — polarisation often "
+                    "looks like virality on day one."
+                )
+        if not watch_outs:
+            watch_outs.append(
+                "Stage 4 networks were 50 agents per idea — small enough that a different sample "
+                "could reorder the bottom of the table."
+            )
+        watch_outs.append(
+            "Stake share-of-pick is forced choice — it tells you relative preference, not absolute "
+            "demand. Recommend an in-market test before scaling spend."
+        )
+        if any("public-imagery-sensitive" in (s2.get(i, {}).get("flags", {}) or {}) for i in s2):
+            watch_outs.append(
+                "Public-imagery-sensitive flag fired — Emirati and Arab-expat creative reviews "
+                "needed before media buy."
+            )
+        watch_outs = watch_outs[:4]
+
+        # ----- Markdown report -----
+        md_lines: list[str] = []
+        if scored:
+            top = scored[0]
+            md_lines.append(f"# Synthesis report")
+            md_lines.append("")
+            md_lines.append(
+                f"**Verdict: lead with `{top[1]}` (score {top[0]:.2f}).** "
+                f"{ranked[0]['headline']}"
+            )
+            md_lines.append("")
+        md_lines.append(f"_{confidence}_")
+        md_lines.append("")
+        md_lines.append("## Ranked ideas")
+        md_lines.append("")
+        md_lines.append("| Rank | Idea | Score | Headline |")
+        md_lines.append("|---:|---|---:|---|")
+        for r in ranked:
+            md_lines.append(
+                f"| {r['rank']} | `{r['idea_id']}` | {r['score']:.2f} | {r['headline']} |"
+            )
+        md_lines.append("")
+        md_lines.append("## Key insights")
+        md_lines.append("")
+        for ins in insights:
+            md_lines.append(f"- {ins}")
+        md_lines.append("")
+        md_lines.append("## Per-idea detail")
+        md_lines.append("")
+        for r in ranked:
+            md_lines.append(f"### {r['rank']}. `{r['idea_id']}` — score {r['score']:.2f}")
+            md_lines.append("")
+            md_lines.append(f"> {r['text']}")
+            md_lines.append("")
+            md_lines.append("**Strengths**")
+            for s in r["strengths"]:
+                md_lines.append(f"- {s}")
+            md_lines.append("")
+            md_lines.append("**Risks**")
+            for s in r["risks"]:
+                md_lines.append(f"- {s}")
+            md_lines.append("")
+        md_lines.append("## What to keep an eye on")
+        md_lines.append("")
+        for w in watch_outs:
+            md_lines.append(f"- {w}")
+        md_lines.append("")
+        md_lines.append("---")
+        md_lines.append(
+            "_Generated by the UAE Insurance Marketing Simulator (mock LLM mode — set "
+            "`USE_REAL_LLM=true` for production-grade synthesis)._"
+        )
+        markdown_report = "\n".join(md_lines)
+
+        payload = {
+            "ranked_ideas": ranked,
+            "segment_heatmap": seg_heatmap,
+            "key_insights": insights,
+            "confidence": confidence,
+            "watch_outs": watch_outs,
+            "markdown_report": markdown_report,
         }
         return json.dumps(payload, ensure_ascii=False)
 
