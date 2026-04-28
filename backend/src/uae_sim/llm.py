@@ -101,6 +101,8 @@ class _MockLLM:
             return self._persona(user_text, rng)
         if "REACTION TASK" in user_text:
             return self._reaction(user_text, rng)
+        if "CRITIC TASK" in user_text:
+            return self._critic(user_text, rng)
         return self._generic(user_text, rng)
 
     @staticmethod
@@ -109,7 +111,12 @@ class _MockLLM:
             stripped = line.strip()
             if stripped.startswith(f"- {label}"):
                 _, _, value = stripped.partition(":")
-                return value.strip()
+                value = value.strip()
+                # Drop any "(human-friendly name)" suffix so the bare token
+                # matches the enum-style keys used in the bias dictionaries.
+                if "(" in value:
+                    value = value.split("(", 1)[0].strip()
+                return value
         return ""
 
     def _persona(self, user_text: str, rng: random.Random) -> str:
@@ -301,6 +308,124 @@ class _MockLLM:
             "sentiment_score": sentiment,
             "action_likelihood": action,
             "segment_tags": tags,
+        }
+        return json.dumps(payload, ensure_ascii=False)
+
+    def _critic(self, user_text: str, rng: random.Random) -> str:
+        nationality = self._extract("nationality cluster", user_text) or "other"
+        emirate = self._extract("emirate", user_text) or "dubai"
+        income = self._extract("income tier", user_text) or "aed_5_15k"
+        archetype = self._extract("insurance archetype", user_text) or "mandatory_motor"
+        primary = self._extract("primary language", user_text) or "english"
+
+        idea = ""
+        if "CAMPAIGN IDEA" in user_text:
+            after = user_text.split("CAMPAIGN IDEA", 1)[1]
+            idea = after.split("CRITIC TASK", 1)[0].strip()
+        idea_l = idea.lower()
+
+        public_share = any(k in idea_l for k in ["instagram", "tiktok", "post", "share a photo", "video review", "hashtag", "#"])
+        prize = any(k in idea_l for k in ["win", "prize", "mercedes", "iphone", "giveaway"])
+        price_cut = any(k in idea_l for k in ["reduced", "discount", "cheaper", "% off", "lower price", "5%"])
+        cash_offer = any(k in idea_l for k in ["aed credit", "cashback", "credit for", "100 aed", "200 aed"])
+
+        objections: list[str] = []
+        flags: list[str] = []
+        breaks = 0  # how many "hard" objections fire — drives would_survive
+
+        # Public-sharing tension
+        if public_share and nationality in ("emirati", "arab_expat"):
+            objections.append(
+                "Asking people like me to post family or pet photos publicly to win something feels off — this is private territory."
+            )
+            flags.append("public-imagery-sensitive")
+            breaks += 1
+        if public_share and nationality == "south_asian_working_class":
+            objections.append(
+                "Most of my friends don't post on Instagram for prizes; we share on WhatsApp groups. The channel is wrong for us."
+            )
+            flags.append("channel-mismatch-working-class")
+            breaks += 1
+        if public_share and primary in ("malayalam", "hindi_urdu", "tagalog") and "english" not in idea_l:
+            flags.append("language-register-english-only")
+
+        # Luxury prize misalignment
+        if prize and "mercedes" in idea_l and income in ("aed_40_80k", "aed_80k_plus"):
+            objections.append(
+                "A Mercedes giveaway from an insurance brand reads as gimmicky — not the trust signal I look for."
+            )
+            flags.append("luxury-prize-misalignment")
+            breaks += 1
+        if prize and "mercedes" in idea_l and income in ("under_5k", "aed_5_15k"):
+            objections.append(
+                "The prize is great in theory, but odds are a million to one and meanwhile my real renewal is still expensive."
+            )
+            flags.append("aspirational-prize-cynicism")
+        if prize and not cash_offer and income == "under_5k":
+            objections.append(
+                "I'd rather they cut my premium by 50 dirhams than dangle a prize I'll never win."
+            )
+            breaks += 1
+
+        # Cash-offer angle
+        if cash_offer and income in ("aed_40_80k", "aed_80k_plus"):
+            objections.append(
+                "100 AED is not enough to make me publicly endorse an insurance brand on TikTok — the social cost is higher."
+            )
+            flags.append("incentive-too-low-for-segment")
+            breaks += 1
+        if cash_offer and archetype == "specialty":
+            objections.append(
+                "I deal with my insurer through a broker for high-value items; cash-for-content offers feel mass-market and unserious."
+            )
+
+        # Price-cut angle
+        if price_cut and archetype in ("mandatory_motor", "mandatory_health"):
+            objections.append(
+                "5% off is not a story — every competitor advertises that during renewal season; what is actually different here?"
+            )
+            flags.append("undifferentiated-price-message")
+        if price_cut and nationality == "south_asian_working_class":
+            objections.append(
+                "5% off a 1,200 dirham policy is 60 dirhams. Tell me what I actually save in real money."
+            )
+
+        # Archetype-specific concerns
+        if archetype == "life_savings":
+            objections.append(
+                "I make these decisions on a 10-year horizon. Stunts and prize draws don't move me; show me underwriting credibility."
+            )
+            flags.append("long-horizon-skeptic")
+        if archetype == "mandatory_health" and public_share:
+            objections.append(
+                "Health is private. Tying it to public social posting is a category mismatch."
+            )
+            flags.append("health-privacy-mismatch")
+            breaks += 1
+
+        # Always-on generic critic to ensure 2+ objections
+        if len(objections) < 2:
+            objections.append(
+                f"From an {emirate} {archetype.replace('_', ' ')} angle, the idea does not address the actual reason I'd switch insurer — claims experience and price."
+            )
+        if len(objections) < 2:
+            objections.append(
+                "There's no proof point. Insurance trust is built by stories of paid claims, not by promotions."
+            )
+
+        # Cap to 3
+        objections = objections[:3]
+        flags = list(dict.fromkeys(flags))[:3]
+
+        would_survive = breaks < 2 and rng.random() > 0.15
+        # Add a touch of seeded variability so two near-identical critics don't agree 100%.
+        if breaks == 1 and rng.random() < 0.3:
+            would_survive = False
+
+        payload = {
+            "objections": objections,
+            "would_survive": bool(would_survive),
+            "cultural_flags": flags,
         }
         return json.dumps(payload, ensure_ascii=False)
 
