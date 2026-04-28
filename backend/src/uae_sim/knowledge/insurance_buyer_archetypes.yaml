@@ -1,0 +1,147 @@
+# Insurance buyer archetypes — UAE-specific behavioural patterns.
+#
+# REVIEW NEEDED:
+#   - "average_research_depth" labels (shallow / moderate / deep) are
+#     subjective; please calibrate against any buyer-journey research you have.
+#   - "who_they_trust" lists are best-guess; especially uncertain for
+#     life_savings (private banker vs. independent advisor varies a lot).
+#   - "common_objections" for specialty cover (yacht, art, jewellery) is
+#     informed-guess only — request expert review.
+
+archetypes:
+
+  mandatory_motor:
+    name: "Mandatory motor insurance"
+    description: "Drivers required by RTA/Police to hold motor cover; renews annually with the registration."
+    typical_demographic_skew: "Spans all nationalities and income tiers; majority are working-class commuters and middle-income professionals."
+    decision_drivers:
+      - "Lowest price that meets the legal minimum (third-party)"
+      - "Speed of issuance — must align with vehicle registration day"
+      - "Salik / Mulkiya integration and digital policy delivery"
+    common_objections:
+      - "Comprehensive feels overpriced vs. third-party for older cars"
+      - "Confusing add-ons (off-road, GCC cover, agency repair) drive cart abandonment"
+      - "Claims experience horror stories shared in WhatsApp groups"
+    channel_preferences:
+      - "Aggregator websites (yallacompare, Policybazaar UAE, InsuranceMarket)"
+      - "Broker WhatsApp at renewal time"
+      - "Direct insurer apps for renewals only"
+    average_research_depth: "shallow"
+    who_they_trust:
+      - "Friends/family who have actually claimed"
+      - "Aggregator price tables"
+      - "Service-centre staff recommendations (for agency repair)"
+    confidence: "medium"
+
+  mandatory_health:
+    name: "Mandatory health insurance (employer-sponsored)"
+    description: "Employees on company health plans (DHA/DOH-mandated). Choice often limited."
+    typical_demographic_skew: "All expat workers; concentrated in working-class through middle tiers."
+    decision_drivers:
+      - "Network coverage near home and work"
+      - "Direct billing vs reimbursement hassle"
+      - "Maternity / chronic-condition cover for family"
+    common_objections:
+      - "Co-payments and pre-approvals are confusing"
+      - "Network exclusions surface at point-of-care, not at sale"
+      - "Dependent cover is often unaffordable at low income tiers"
+    channel_preferences:
+      - "Employer HR portal"
+      - "Insurer mobile app for cards and approvals"
+    average_research_depth: "shallow"
+    who_they_trust:
+      - "HR colleagues' experiences"
+      - "Specific clinic/hospital staff"
+    confidence: "medium"
+
+  self_paid_health:
+    name: "Self-paid health insurance"
+    description: "Individuals or families purchasing private health cover (freelancers, dependents, premium upgrades)."
+    typical_demographic_skew: "Mid-to-high income; freelancers; dependents of working spouses; older expats."
+    decision_drivers:
+      - "Network includes preferred hospital (e.g., Mediclinic, NMC, Saudi German, Cleveland Clinic AD)"
+      - "International cover for home-country travel"
+      - "Maternity package quality"
+    common_objections:
+      - "Annual premium increases without obvious justification"
+      - "Pre-existing condition exclusions on switching insurer"
+      - "Dependent renewal age cliffs"
+    channel_preferences:
+      - "Brokers (often relationship-based)"
+      - "Direct insurer sales for premium tiers"
+      - "Comparison sites for first-time shoppers"
+    average_research_depth: "deep"
+    who_they_trust:
+      - "Personal broker"
+      - "Doctor recommendations on insurer reliability"
+      - "Expat Facebook/Telegram groups"
+    confidence: "medium"
+
+  life_savings:
+    name: "Life and savings products"
+    description: "Term life, whole life, ULIPs, education savings plans, retirement plans."
+    typical_demographic_skew: "Mid-to-high income; family men/women aged 30–55; SA professionals and Western expats heavily represented."
+    decision_drivers:
+      - "Tax/repatriation efficiency back to home country"
+      - "Education-funding goals for children"
+      - "Death-benefit cover for family back home"
+    common_objections:
+      - "Front-loaded fees and early-surrender penalties"
+      - "Complexity of unit-linked products vs. simple term"
+      - "Trust deficit after well-known mis-selling scandals (DeVere etc.)"
+    channel_preferences:
+      - "Bancassurance (HSBC, Mashreq, Emirates NBD, ADCB)"
+      - "Independent financial advisors (broker channel)"
+      - "Direct online for term-life only"
+    average_research_depth: "deep"
+    who_they_trust:
+      - "Personal banker"
+      - "Independent advisor (if reputation strong)"
+      - "Home-country financial press"
+    confidence: "low"
+
+  home_contents:
+    name: "Home contents and tenants insurance"
+    description: "Voluntary cover for renters and homeowners — contents, accidental damage, third-party liability."
+    typical_demographic_skew: "Mid-to-high income expats (Western, SA professional); low penetration overall."
+    decision_drivers:
+      - "Landlord requirement (rare but rising)"
+      - "Recent burglary or flood news"
+      - "Bundle discount with motor or health"
+    common_objections:
+      - "Doesn't feel necessary in 'safe' UAE"
+      - "Claims process feels slow for low-value items"
+      - "Sum-insured calculation is confusing"
+    channel_preferences:
+      - "Aggregator bundles"
+      - "Insurer cross-sell during motor renewal"
+    average_research_depth: "shallow"
+    who_they_trust:
+      - "Aggregator reviews"
+      - "Friends in same building who have claimed"
+    confidence: "medium"
+
+  specialty:
+    name: "Specialty insurance (yacht, jewellery, art, travel, pet)"
+    description: "Niche covers for higher-net-worth individuals or specific lifestyles."
+    typical_demographic_skew: "High income; Emirati and Western HNW; some mid-tier travel-insurance buyers."
+    decision_drivers:
+      - "Coverage scope matches actual asset value / use case"
+      - "Underwriter reputation in specialty class (Lloyd's, AIG, Chubb)"
+      - "Concierge claim handling"
+    common_objections:
+      - "Generic insurers don't really understand the asset"
+      - "Documentation requirements (valuation, provenance) are onerous"
+    channel_preferences:
+      - "HNW broker / private bank"
+      - "Niche specialist broker (e.g., yacht broker bundling cover)"
+    average_research_depth: "deep"
+    who_they_trust:
+      - "Specialist broker"
+      - "Peer recommendations within same lifestyle community"
+    confidence: "low"
+
+review_notes:
+  - "Confirm DHA/DOH mandatory health coverage rules are current."
+  - "Validate the 'aggregator-first' channel claim for motor — may be aging."
+  - "Add a 7th archetype if 'gig-worker income protection' is now a real category."

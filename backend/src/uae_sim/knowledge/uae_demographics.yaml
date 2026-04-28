@@ -1,0 +1,51 @@
+# UAE demographics — population proportions for sampling synthetic agents.
+#
+# REVIEW NEEDED (highest-uncertainty claims, please correct):
+#   - South-Asian working-class share (~28%) is hard to estimate; UAE govt
+#     does not publish nationality stats. Range in literature: 22–35%.
+#   - Income-tier proportions are heavily inferred from labour-force data;
+#     the <5K tier may be underestimated for blue-collar dorm residents.
+#   - The Filipino/SE-Asian cluster overlap with Sharjah is folklore-grade —
+#     please correct with your domain knowledge.
+#   - Joint-distribution hints are heuristics, not measured.
+#
+# All proportions sum to ~1.0 (small rounding tolerated by sampler).
+
+confidence: medium
+
+nationality_proportions:
+  emirati: 0.11
+  western_expat: 0.06
+  arab_expat: 0.13
+  south_asian_professional: 0.14
+  south_asian_working_class: 0.28
+  filipino_se_asian: 0.08
+  other: 0.20
+
+emirate_proportions:
+  dubai: 0.38
+  abu_dhabi: 0.33
+  sharjah: 0.17
+  northern_emirates: 0.12
+
+# Monthly household-equivalent AED bands.
+income_tier_proportions:
+  under_5k: 0.30
+  aed_5_15k: 0.35
+  aed_15_40k: 0.22
+  aed_40_80k: 0.09
+  aed_80k_plus: 0.04
+
+joint_distribution_hints:
+  - "Emiratis are concentrated in Abu Dhabi and Sharjah; underrepresented in Dubai relative to total population."
+  - "Western expats are heavily concentrated in Dubai (especially Marina/JBR/Downtown) and parts of Abu Dhabi (Al Reem, Saadiyat)."
+  - "South-Asian working-class population is overrepresented in Sharjah and Northern Emirates due to cheaper housing; many commute to Dubai/AD for work."
+  - "Filipino and SE-Asian residents skew toward Dubai (hospitality, retail, healthcare) and Sharjah."
+  - "Income tier correlates strongly with nationality cluster: Emiratis skew 15-40K+; Western expats skew 40-80K+; SA working-class skew <5K."
+  - "Residency length: Emiratis are 'emirati' tier; Western expats split across all expat tiers; SA working-class often <2y or 2-7y due to contract cycles."
+  - "Mandatory motor insurance applies broadly; mandatory health is universal in Dubai (DHA) and Abu Dhabi (DOH/Daman) but enforcement varies in Northern Emirates."
+
+review_notes:
+  - "Validate nationality proportions against latest UAE FCSA / WPP data."
+  - "Income bands are AED gross monthly — confirm whether to model net or gross."
+  - "Add joint-distribution hint for Emirati × emirate split (AD vs Sharjah vs Dubai)."

@@ -1,0 +1,119 @@
+# Nationality clusters — insurance behaviour, sharing comfort, sensitivities.
+#
+# REVIEW NEEDED:
+#   - "public_sharing_comfort" is best-guess; especially uncertain for Emirati
+#     women (low) vs. Emirati men (low-medium) — may need a gender split later.
+#   - "preferred_decision_channels" lists are ordered by my best estimate of
+#     primacy, not measured.
+#   - "intra_cluster_variation" notes are illustrative; please correct.
+
+clusters:
+
+  emirati:
+    name: "Emirati nationals"
+    typical_insurance_behavior: "Brand-conscious; favor established Emirati and GCC insurers (Sukoon, ADNIC, Orient) over budget players. Often guided by family or majlis recommendation; price is rarely the top factor."
+    public_sharing_comfort: "low"
+    preferred_decision_channels:
+      - "Family/majlis recommendation"
+      - "Bancassurance via primary bank (FAB, ENBD, ADIB)"
+      - "Trusted Emirati broker"
+      - "Insurer direct (premium service tier)"
+    cultural_sensitivities:
+      - "Public participation contests (selfies, video uploads) feel undignified."
+      - "Imagery of dogs, alcohol, immodest clothing is off-limits."
+      - "References to mortality should be gentle — life cover often pitched as legacy."
+    intra_cluster_variation: "Younger urban Emiratis (Dubai/AD) far more digital and open than older or Sharjah/Northern-Emirates Emiratis. Gender split also strong: Emirati women often have separate decision-making channels for personal cover."
+    confidence: "medium"
+
+  western_expat:
+    name: "Western expats (UK, EU, US, AU, CA, NZ, ZA)"
+    typical_insurance_behavior: "Compare-and-buy mindset; price-aware but quality-sensitive. Distrust of mis-sold savings products since well-publicised broker scandals."
+    public_sharing_comfort: "medium"
+    preferred_decision_channels:
+      - "Aggregators (yallacompare, InsuranceMarket)"
+      - "Trusted broker (relationship-based for life/savings)"
+      - "Direct insurer for motor and travel"
+      - "Expat Facebook/Reddit groups"
+    cultural_sensitivities:
+      - "Hard-sell tactics rejected; transparent pricing wins."
+      - "Confusing T&Cs flagged loudly in expat forums — risk of viral negative."
+    intra_cluster_variation: "British and Irish skew more brand-loyal (HSBC, etc.); Americans demand network breadth in health; Australians/NZ skew price-sensitive on motor."
+    confidence: "medium"
+
+  arab_expat:
+    name: "Arab expats (Egyptian, Levantine, Maghrebi, other GCC)"
+    typical_insurance_behavior: "Pragmatic; influenced by community recommendation; comfort with brokers and bancassurance from home country (NBE, Bank Audi presence)."
+    public_sharing_comfort: "medium"
+    preferred_decision_channels:
+      - "Community / WhatsApp recommendation"
+      - "Egyptian/Levantine broker networks"
+      - "Aggregator for motor"
+      - "Bancassurance via home-country bank"
+    cultural_sensitivities:
+      - "Religious framing should be respectful but not heavy-handed."
+      - "Region-of-origin imagery (Cairo skyline, Beirut waterfront) can backfire if perceived as pandering."
+    intra_cluster_variation: "Egyptians often most price-sensitive; Levantine professionals (Lebanese, Jordanian) more brand-quality oriented; Syrians often have specific banking constraints."
+    confidence: "low"
+
+  south_asian_professional:
+    name: "South Asian professionals (Indian, Pakistani, Sri Lankan, Bangladeshi white-collar)"
+    typical_insurance_behavior: "Highly research-driven; strong remittance/repatriation focus on life and savings; aggregator-savvy on motor; comfortable with bancassurance via Indian banks (HDFC, ICICI) operating in UAE."
+    public_sharing_comfort: "medium"
+    preferred_decision_channels:
+      - "Aggregator websites and YouTube reviews"
+      - "Bancassurance via primary bank"
+      - "Community WhatsApp recommendations"
+      - "Independent broker for life/savings"
+    cultural_sensitivities:
+      - "Family-financial-protection framing > individualist framing."
+      - "Festival-tied promotions (Diwali, Eid) can work but should not feel exploitative."
+      - "Education-savings angle resonates strongly."
+    intra_cluster_variation: "Indian Hindu, Indian Muslim, Pakistani, Sri Lankan, and Bangladeshi sub-clusters have distinct media diets and trust networks; do not collapse them in creative."
+    confidence: "medium"
+
+  south_asian_working_class:
+    name: "South Asian working-class (construction, services, drivers, domestic workers)"
+    typical_insurance_behavior: "Often passive recipients of employer health cover; minimal voluntary purchase; remittance is the dominant financial concern, not cover. Motor (if owned) bought on price-only basis."
+    public_sharing_comfort: "low"
+    preferred_decision_channels:
+      - "Employer / camp-boss instruction"
+      - "Money-transfer agent (Lulu Exchange, Al Ansari) recommendation"
+      - "Hometown-language WhatsApp groups"
+    cultural_sensitivities:
+      - "English-only campaigns exclude this audience entirely."
+      - "Insurance jargon — must be explained in vernacular language."
+      - "Selfie-contest mechanics often impractical (older feature phones, data caps)."
+    intra_cluster_variation: "Drivers and services workers more device-equipped than construction labour; female domestic workers have very limited media access in many households."
+    confidence: "low"
+
+  filipino_se_asian:
+    name: "Filipino and SE Asian (Indonesian, Vietnamese, Thai)"
+    typical_insurance_behavior: "OFW (Overseas Filipino Worker) saving culture is strong; remittance and family-back-home cover are prioritised over local cover. Trust Filipino-led financial creators heavily."
+    public_sharing_comfort: "medium-high"
+    preferred_decision_channels:
+      - "Filipino community Facebook groups and creators"
+      - "Money-transfer agent recommendation"
+      - "Employer-arranged cover (no real choice)"
+    cultural_sensitivities:
+      - "Family-back-home framing wins; Western individualist framing fails."
+      - "Faith-respectful imagery (Catholic for Filipinos, Muslim for Indonesians) matters."
+      - "Avoid stereotypes about job categories (nurse, nanny) even when statistically accurate."
+    intra_cluster_variation: "Filipinos dominate this cluster numerically; Indonesians and Thais have distinct language/media circuits; do not assume Tagalog reaches all SE-Asians."
+    confidence: "low"
+
+  other:
+    name: "Other (African, Central Asian, Latin American, mixed)"
+    typical_insurance_behavior: "Heterogeneous — handle as individual cases not as a cluster. Often default to English-language channels."
+    public_sharing_comfort: "medium"
+    preferred_decision_channels:
+      - "Aggregator websites"
+      - "English-language broker"
+    cultural_sensitivities:
+      - "Generic 'expat' framing usually safe."
+    intra_cluster_variation: "By definition this is the heterogeneity bucket. Treat sub-population (Nigerian, Russian, Brazilian, Kazakh, etc.) as the unit if it matters for a campaign."
+    confidence: "low"
+
+review_notes:
+  - "Should we split Emirati by gender at the cluster level given strong behavioural difference?"
+  - "Bangladeshi audience may deserve its own cluster rather than splitting between SA-professional and SA-working-class."
+  - "Russian/Eastern-European has grown a lot post-2022 — consider promoting from 'other' in v2."

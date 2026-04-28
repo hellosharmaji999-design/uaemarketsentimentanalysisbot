@@ -1,0 +1,128 @@
+# Language groups — cultural register, media habits, untranslatable concepts.
+#
+# REVIEW NEEDED:
+#   - "untranslatable" lists are illustrative — please add/remove based on
+#     real campaign experience. These rot fast as platforms and slang shift.
+#   - "media_consumption" is current ~2024-2025 best-guess; TikTok and Snap
+#     numbers in particular need a refresh.
+#   - Khaleeji vs. Levantine/Egyptian Arabic split for marketing register
+#     is contested — may want to add a third "MSA-formal" register tag later.
+
+languages:
+
+  english:
+    name: "English (UAE expat lingua franca)"
+    cultural_register: "Neutral-international by default; UAE 'expat English' avoids both heavy British formality and US casualness. Slightly formal in financial services."
+    typical_demographic_overlap:
+      - "All Western expats"
+      - "South Asian professionals (often primary work language)"
+      - "Most Filipino/SE Asian residents"
+      - "Many young Emiratis (bilingual with Arabic)"
+    media_consumption:
+      - "Instagram, LinkedIn, YouTube"
+      - "Khaleej Times, The National, Gulf News"
+      - "WhatsApp broadcasts (work + community)"
+      - "Spotify and Anghami"
+    influencer_receptivity: "Medium-high; Western expats trust polished lifestyle creators; SA professionals trust finance/property explainers."
+    untranslatable:
+      - "British/American sarcasm reads cold; deadpan humour misfires."
+      - "'Quirky' or self-deprecating brand voices feel unprofessional."
+      - "Phrasal verbs ('chuck in', 'sort out') confuse non-native readers."
+    confidence: "medium"
+
+  arabic_khaleeji:
+    name: "Khaleeji Arabic (Gulf dialect, Emirati register)"
+    cultural_register: "Warm, family-anchored, religiously-respectful. Use of 'inshallah', 'mashallah', and respectful pronouns matters; written register skews closer to MSA than spoken."
+    typical_demographic_overlap:
+      - "Emiratis (primary)"
+      - "Some long-tenure GCC Arab expats"
+    media_consumption:
+      - "Snapchat (still highly used by Emiratis, especially women)"
+      - "Twitter/X (Khaleeji thought-leaders)"
+      - "YouTube (Emirati creators, religious content)"
+      - "Instagram for lifestyle"
+      - "Local TV (Sama Dubai, Abu Dhabi TV)"
+    influencer_receptivity: "Trust Emirati micro-influencers and family/tribe-linked figures; reject overtly-promotional foreign creators."
+    untranslatable:
+      - "Direct comparison to competitors reads as rude; indirect framing preferred."
+      - "Discount-stacking pressure tactics feel undignified."
+      - "Animal mascots — especially dogs — must be handled carefully."
+    confidence: "medium"
+
+  arabic_levantine_egyptian:
+    name: "Levantine / Egyptian Arabic"
+    cultural_register: "Expressive, humour-friendly, more flexible than Khaleeji. Egyptian Arabic functions as the regional pop-culture lingua franca."
+    typical_demographic_overlap:
+      - "Egyptian, Lebanese, Syrian, Jordanian, Palestinian expats"
+      - "Some North-African expats default to this in mixed-Arab company"
+    media_consumption:
+      - "Facebook (still strong for Egyptian audiences)"
+      - "Instagram and TikTok"
+      - "MBC, regional satellite channels"
+      - "Anghami and YouTube music"
+    influencer_receptivity: "High receptivity to comedic creators; regional celebs from Egypt/Lebanon punch above their weight."
+    untranslatable:
+      - "Khaleeji formality feels stiff to this audience."
+      - "Visual humour translates; verbal puns rarely cross dialects."
+      - "Religious phrasing should be lighter than for Khaleeji audience."
+    confidence: "medium"
+
+  hindi_urdu:
+    name: "Hindi / Urdu (mutually intelligible)"
+    cultural_register: "Code-switches heavily with English; Urdu skews Pakistani audience, Hindi skews Indian, but written campaigns often work in either with English transliteration."
+    typical_demographic_overlap:
+      - "Indian and Pakistani expats — both professional and working-class"
+      - "Some Bangladeshi expats use Hindi as second language"
+    media_consumption:
+      - "WhatsApp groups (community, hometown, professional)"
+      - "YouTube (huge — news, vlogs, comedy)"
+      - "Instagram Reels"
+      - "Bollywood/Tollywood streaming (Hotstar, Netflix India catalog)"
+      - "Radio Spice, Big FM, Hum FM, Suno 1024"
+    influencer_receptivity: "High; trust home-country financial influencers and UAE-based desi creators (Khaby Lame-style universal humour also works)."
+    untranslatable:
+      - "Subtle British irony — replace with warmth or family framing."
+      - "Western individualism in copy ('treat yourself') misses; family-collective framing wins."
+      - "Religious/cultural references must distinguish Hindu, Muslim, Sikh, Christian audiences carefully."
+    confidence: "medium"
+
+  malayalam:
+    name: "Malayalam (Kerala diaspora)"
+    cultural_register: "Family-and-community-anchored; respect for elders is explicit; humour appreciated but not crass."
+    typical_demographic_overlap:
+      - "Keralite expats (significant share of UAE healthcare, retail, hospitality)"
+      - "Some other South-Indian-language speakers default to Malayalam media for community content"
+    media_consumption:
+      - "WhatsApp community/hometown groups (very strong)"
+      - "Manorama News, Asianet, Mathrubhumi (digital and TV)"
+      - "Malayalam YouTube comedy and news"
+      - "Hometown-newspaper digital editions"
+      - "Radio Mango, Hit FM"
+    influencer_receptivity: "Very high for Keralite creators; particularly receptive to family-finance and remittance/savings content."
+    untranslatable:
+      - "Generic English finance jargon — needs translation, not transliteration."
+      - "Western 'live for today' framing fails; long-term family security is the dominant frame."
+    confidence: "medium"
+
+  tagalog:
+    name: "Tagalog / Filipino"
+    cultural_register: "Warm, family-centric, faith-aware (largely Catholic), generally upbeat in advertising tone."
+    typical_demographic_overlap:
+      - "Filipino expats (heavy in healthcare, hospitality, retail, domestic workers)"
+    media_consumption:
+      - "Facebook (still primary for Filipino diaspora)"
+      - "TikTok"
+      - "YouTube (vlogs, OFW content, telenovelas)"
+      - "GMA Network, ABS-CBN content via streaming"
+      - "Filipino community radio in UAE"
+    influencer_receptivity: "Very high for Filipino creators, especially OFW (Overseas Filipino Worker) finance and family-savings content."
+    untranslatable:
+      - "Cynical or edgy humour — generally rejected."
+      - "Direct individualism — collective family welfare is the persuasive angle."
+      - "Faith references should be respectful, not absent."
+    confidence: "medium"
+
+review_notes:
+  - "Add Bengali / Sinhala if their speakers warrant a separate group in v2."
+  - "Khaleeji written-vs-spoken register split deserves a deeper note."
+  - "Confirm Snapchat penetration figures for Emirati women — claims vary."
