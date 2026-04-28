@@ -28,6 +28,7 @@ from .models import Agent, Brief, LanguageProfile, RunMode, RunStatus
 from .pipeline.stage2_adversarial import run_adversarial
 from .pipeline.stage3_stakes import STAKE_TYPES, run_stakes
 from .pipeline.stage4_equilibrium import run_equilibrium
+from .pipeline.stage1_generate import run_generate, select_diverse
 from .pipeline.stage5_synthesis import (
     run_synthesis,
     save_report_markdown,
@@ -536,8 +537,14 @@ async def post_stage4(req: Stage4Request) -> Stage4Response:
 
 
 class FullRunRequest(BaseModel):
-    campaign_text: str = Field(..., min_length=4, max_length=500)
+    mode: str = Field("reaction", pattern="^(reaction|generate)$")
+    # Reaction mode
+    campaign_text: str | None = None
     alternatives: list[str] = Field(default_factory=list, max_length=4)
+    # Generate mode
+    goal_text: str | None = None
+    top_n: int = Field(6, ge=2, le=10)
+    # Shared
     brand_context: str | None = None
     target_segments: list[str] | None = None
     sample_size: int = Field(80, ge=20, le=200)
@@ -548,10 +555,12 @@ class FullRunRequest(BaseModel):
 
 class FullRunResponse(BaseModel):
     run_id: str
+    mode: str
     duration_s: float
     total_cost_usd: float
     use_real_llm: bool
     ideas: list[dict]
+    generated_pool: list[dict] = []  # populated in generate mode (Stage 1 output)
     ranked_ideas: list[dict]
     segment_heatmap: dict
     key_insights: list[str]
@@ -571,17 +580,29 @@ async def post_full(req: FullRunRequest) -> FullRunResponse:
             detail="No agents in DB. Run: uv run python -m uae_sim.agents.seed_db --n 200",
         )
 
-    ideas: list[dict] = [{"id": "idea_a", "text": req.campaign_text}]
-    for i, alt in enumerate(req.alternatives, start=2):
-        if alt and alt.strip():
-            ideas.append({"id": f"idea_{chr(96 + i)}", "text": alt.strip()})
-
-    brief = Brief(
-        mode=RunMode.reaction,
-        campaign_text=req.campaign_text,
-        brand_context=req.brand_context,
-        target_segments=req.target_segments,
-    )
+    if req.mode == "reaction":
+        if not req.campaign_text:
+            raise HTTPException(status_code=400, detail="reaction mode requires campaign_text")
+        ideas: list[dict] = [{"id": "idea_a", "text": req.campaign_text}]
+        for i, alt in enumerate(req.alternatives, start=2):
+            if alt and alt.strip():
+                ideas.append({"id": f"idea_{chr(96 + i)}", "text": alt.strip()})
+        brief = Brief(
+            mode=RunMode.reaction,
+            campaign_text=req.campaign_text,
+            brand_context=req.brand_context,
+            target_segments=req.target_segments,
+        )
+    else:  # generate
+        if not req.goal_text:
+            raise HTTPException(status_code=400, detail="generate mode requires goal_text")
+        ideas = []
+        brief = Brief(
+            mode=RunMode.generate,
+            goal_text=req.goal_text,
+            brand_context=req.brand_context,
+            target_segments=req.target_segments,
+        )
     run_id = uuid4().hex
     now = datetime.now(timezone.utc).isoformat()
     async with get_connection() as db:
@@ -605,12 +626,29 @@ async def post_full(req: FullRunRequest) -> FullRunResponse:
             )
             await db.commit()
 
-    await _log("full", "pipeline_started", {"n_ideas": len(ideas)})
+    await _log("full", "pipeline_started", {"mode": req.mode, "n_ideas": len(ideas)})
 
     t0 = datetime.now(timezone.utc)
-    stage_costs = {"stage2": 0.0, "stage3": 0.0, "stage4": 0.0, "stage5": 0.0}
+    stage_costs = {"stage1": 0.0, "stage2": 0.0, "stage3": 0.0, "stage4": 0.0, "stage5": 0.0}
+    generated_pool: list[dict] = []
 
     try:
+        # Stage 1 — generate mode only
+        if req.mode == "generate":
+            _typed, generated_pool, gen_resp = await run_generate(brief, kb, world_state)
+            stage_costs["stage1"] = gen_resp.cost_usd
+            await _log(
+                "stage1_generate",
+                "stage_complete",
+                {
+                    "n_generated": len(generated_pool),
+                    "ideas": generated_pool,
+                    "cost_usd": gen_resp.cost_usd,
+                },
+            )
+            selected = select_diverse(generated_pool, n=req.top_n)
+            ideas = [{"id": s["id"], "text": s["text"]} for s in selected]
+
         # Stage 2 per idea
         s2_payload: dict[str, dict] = {}
         for idea in ideas:
@@ -715,10 +753,12 @@ async def post_full(req: FullRunRequest) -> FullRunResponse:
 
     return FullRunResponse(
         run_id=run_id,
+        mode=req.mode,
         duration_s=dt,
         total_cost_usd=total_cost,
         use_real_llm=settings.use_real_llm,
         ideas=ideas,
+        generated_pool=generated_pool,
         ranked_ideas=report.ranked_ideas,
         segment_heatmap=report.segment_heatmap,
         key_insights=report.key_insights,

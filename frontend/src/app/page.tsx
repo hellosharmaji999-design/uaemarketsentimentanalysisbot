@@ -72,10 +72,12 @@ type StakeType = (typeof STAKE_TYPES)[number];
 
 type FullResponse = {
   run_id: string;
+  mode: string;
   duration_s: number;
   total_cost_usd: number;
   use_real_llm: boolean;
   ideas: { id: string; text: string }[];
+  generated_pool: { id: string; text: string; angle?: string; rationale?: string }[];
   ranked_ideas: {
     idea_id: string;
     rank: number;
@@ -210,6 +212,11 @@ export default function Home() {
   const [eqError, setEqError] = useState<string | null>(null);
   const [eqResult, setEqResult] = useState<Stage4Response | null>(null);
 
+  const [fullMode, setFullMode] = useState<"reaction" | "generate">("reaction");
+  const [fullGoal, setFullGoal] = useState(
+    "Grow new motor-insurance customer acquisition among Filipino and South Asian working-class segments in Sharjah and the Northern Emirates over the next quarter.",
+  );
+  const [fullTopN, setFullTopN] = useState(6);
   const [fullCampaign, setFullCampaign] = useState(
     "Share your pet on Instagram with #InsuredAndLoved to win a Mercedes.",
   );
@@ -257,16 +264,28 @@ export default function Home() {
     setFullError(null);
     setFullResult(null);
     try {
+      const body =
+        fullMode === "reaction"
+          ? {
+              mode: "reaction" as const,
+              campaign_text: fullCampaign,
+              alternatives: fullAlternatives.filter((a) => a.trim().length >= 4),
+              sample_size: fullSampleSize,
+              rounds: fullRounds,
+              network_size: fullNetSize,
+            }
+          : {
+              mode: "generate" as const,
+              goal_text: fullGoal,
+              top_n: fullTopN,
+              sample_size: fullSampleSize,
+              rounds: fullRounds,
+              network_size: fullNetSize,
+            };
       const r = await fetch(`${API}/api/runs/full`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          campaign_text: fullCampaign,
-          alternatives: fullAlternatives.filter((a) => a.trim().length >= 4),
-          sample_size: fullSampleSize,
-          rounds: fullRounds,
-          network_size: fullNetSize,
-        }),
+        body: JSON.stringify(body),
       });
       if (!r.ok) {
         const text = await r.text();
@@ -1052,58 +1071,101 @@ export default function Home() {
           </h2>
           <div className="rounded-lg border border-zinc-200 bg-white p-5">
             <p className="mb-3 text-sm text-zinc-600">
-              Runs Stage 2 (adversarial) → Stage 3 (stakes) → Stage 4 (equilibrium) → Stage 5
-              (synthesis) end-to-end against your campaign plus up to 3 control alternatives.
-              Output is a ranked Markdown report saved to{" "}
+              <strong>Reaction</strong>: judge a specific campaign + control alternatives.{" "}
+              <strong>Generate</strong>: produce 20 ideas from a goal, then auto-rank a diverse
+              subset. Either way, runs Stage 1/2/3/4/5 and saves a Markdown report to{" "}
               <code className="rounded bg-zinc-100 px-1">
                 backend/data/runs/&lt;run_id&gt;/report.md
               </code>
               .
             </p>
-            <label className="text-sm font-medium text-zinc-700">Campaign idea</label>
-            <textarea
-              value={fullCampaign}
-              onChange={(e) => setFullCampaign(e.target.value)}
-              rows={2}
-              className="mt-1 w-full rounded-md border border-zinc-300 p-2 text-sm shadow-sm focus:border-zinc-900 focus:outline-none"
-            />
-            <label className="mt-3 block text-sm font-medium text-zinc-700">
-              Control alternatives ({fullAlternatives.length}/3)
-            </label>
-            <div className="mt-1 space-y-2">
-              {fullAlternatives.map((alt, i) => (
-                <div key={i} className="flex items-start gap-2">
-                  <textarea
-                    value={alt}
-                    rows={2}
-                    onChange={(e) => {
-                      const next = [...fullAlternatives];
-                      next[i] = e.target.value;
-                      setFullAlternatives(next);
-                    }}
-                    className="w-full rounded-md border border-zinc-300 p-2 text-sm shadow-sm focus:border-zinc-900 focus:outline-none"
-                  />
-                  <button
-                    onClick={() =>
-                      setFullAlternatives(fullAlternatives.filter((_, j) => j !== i))
-                    }
-                    className="mt-1 rounded px-2 py-1 text-xs text-zinc-500 hover:text-red-600"
-                  >
-                    remove
-                  </button>
-                </div>
+            <div className="mb-3 inline-flex rounded-md border border-zinc-300 p-0.5 text-xs">
+              {(["reaction", "generate"] as const).map((m) => (
+                <button
+                  key={m}
+                  onClick={() => setFullMode(m)}
+                  className={`rounded px-3 py-1 ${
+                    fullMode === m
+                      ? "bg-zinc-900 text-white"
+                      : "text-zinc-700 hover:bg-zinc-100"
+                  }`}
+                >
+                  {m}
+                </button>
               ))}
             </div>
+            {fullMode === "reaction" ? (
+              <>
+                <label className="text-sm font-medium text-zinc-700">Campaign idea</label>
+                <textarea
+                  value={fullCampaign}
+                  onChange={(e) => setFullCampaign(e.target.value)}
+                  rows={2}
+                  className="mt-1 w-full rounded-md border border-zinc-300 p-2 text-sm shadow-sm focus:border-zinc-900 focus:outline-none"
+                />
+                <label className="mt-3 block text-sm font-medium text-zinc-700">
+                  Control alternatives ({fullAlternatives.length}/3)
+                </label>
+                <div className="mt-1 space-y-2">
+                  {fullAlternatives.map((alt, i) => (
+                    <div key={i} className="flex items-start gap-2">
+                      <textarea
+                        value={alt}
+                        rows={2}
+                        onChange={(e) => {
+                          const next = [...fullAlternatives];
+                          next[i] = e.target.value;
+                          setFullAlternatives(next);
+                        }}
+                        className="w-full rounded-md border border-zinc-300 p-2 text-sm shadow-sm focus:border-zinc-900 focus:outline-none"
+                      />
+                      <button
+                        onClick={() =>
+                          setFullAlternatives(fullAlternatives.filter((_, j) => j !== i))
+                        }
+                        className="mt-1 rounded px-2 py-1 text-xs text-zinc-500 hover:text-red-600"
+                      >
+                        remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <>
+                <label className="text-sm font-medium text-zinc-700">Marketing goal</label>
+                <textarea
+                  value={fullGoal}
+                  onChange={(e) => setFullGoal(e.target.value)}
+                  rows={3}
+                  className="mt-1 w-full rounded-md border border-zinc-300 p-2 text-sm shadow-sm focus:border-zinc-900 focus:outline-none"
+                />
+                <label className="mt-3 block text-xs text-zinc-600">
+                  ideas to evaluate downstream:{" "}
+                  <input
+                    type="number"
+                    min={2}
+                    max={10}
+                    value={fullTopN}
+                    onChange={(e) => setFullTopN(Number(e.target.value) || 6)}
+                    className="ml-1 w-12 rounded border border-zinc-300 px-2 py-1 text-xs"
+                  />{" "}
+                  (Stage 1 produces 20 — diversity-selected for Stages 2-5)
+                </label>
+              </>
+            )}
             <div className="mt-3 flex flex-wrap items-center gap-3">
-              <button
-                onClick={() =>
-                  fullAlternatives.length < 3 && setFullAlternatives([...fullAlternatives, ""])
-                }
-                disabled={fullAlternatives.length >= 3}
-                className="rounded border border-zinc-300 px-3 py-1 text-xs text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
-              >
-                + add alternative
-              </button>
+              {fullMode === "reaction" && (
+                <button
+                  onClick={() =>
+                    fullAlternatives.length < 3 && setFullAlternatives([...fullAlternatives, ""])
+                  }
+                  disabled={fullAlternatives.length >= 3}
+                  className="rounded border border-zinc-300 px-3 py-1 text-xs text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
+                >
+                  + add alternative
+                </button>
+              )}
               <label className="ml-auto text-xs text-zinc-600">
                 stakes n:{" "}
                 <input
@@ -1139,7 +1201,10 @@ export default function Home() {
               </label>
               <button
                 onClick={runFull}
-                disabled={fullRunning || fullCampaign.trim().length < 4}
+                disabled={
+                  fullRunning ||
+                  (fullMode === "reaction" ? fullCampaign.trim().length < 4 : fullGoal.trim().length < 4)
+                }
                 className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-zinc-800 disabled:cursor-not-allowed disabled:bg-zinc-400"
               >
                 {fullRunning ? "Running 4 stages…" : "Run full pipeline"}
@@ -1173,6 +1238,44 @@ export default function Home() {
                   value={`$${fullResult.total_cost_usd.toFixed(4)}`}
                 />
               </div>
+
+              {fullResult.generated_pool && fullResult.generated_pool.length > 0 && (
+                <div className="rounded-lg border border-zinc-200 bg-white p-4">
+                  <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-zinc-700">
+                    Stage 1 — generated pool ({fullResult.generated_pool.length} ideas, top{" "}
+                    {fullResult.ideas.length} fed downstream)
+                  </h3>
+                  <ul className="grid gap-1 text-xs sm:grid-cols-2">
+                    {fullResult.generated_pool.map((g) => {
+                      const downstream = fullResult.ideas.find((i) => i.id === g.id);
+                      return (
+                        <li
+                          key={g.id}
+                          className={`rounded border p-2 ${
+                            downstream
+                              ? "border-emerald-200 bg-emerald-50"
+                              : "border-zinc-100 bg-zinc-50"
+                          }`}
+                        >
+                          <div className="flex items-baseline gap-1">
+                            {g.angle && (
+                              <span className="rounded bg-zinc-200 px-1.5 py-0.5 text-[10px] font-medium text-zinc-700">
+                                {g.angle}
+                              </span>
+                            )}
+                            {downstream && (
+                              <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                                ↓ downstream
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1 text-zinc-800">{g.text}</p>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
 
               <div className="rounded-lg border border-zinc-200 bg-white p-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">

@@ -110,6 +110,8 @@ class _MockLLM:
             return self._equilibrium(user_text, rng)
         if "SYNTHESIS TASK" in user_text:
             return self._synthesis(user_text, rng)
+        if "GENERATOR TASK" in user_text:
+            return self._generator(user_text, rng)
         return self._generic(user_text, rng)
 
     @staticmethod
@@ -1094,6 +1096,83 @@ class _MockLLM:
         }
         return json.dumps(payload, ensure_ascii=False)
 
+    def _generator(self, user_text: str, rng: random.Random) -> str:
+        # Pull goal, brand, target segments from the prompt.
+        def _grab(label: str) -> str:
+            m = re.search(rf"{label}:\s*(.+)", user_text)
+            return m.group(1).strip() if m else ""
+
+        goal = _grab("goal_text") or "grow new-customer acquisition in the UAE"
+        brand = _grab("brand_context") or "UAE-based motor + home insurer"
+        segs = _grab("target_segments") or ""
+        seg_l = segs.lower()
+
+        cultural = ""
+        m = re.search(r"Cultural moment:\s*(.+)", user_text)
+        if m:
+            cultural = m.group(1).strip()
+
+        # 20 angle-tagged idea templates. Each calls out specific UAE
+        # texture (broker, Sharjah families, WhatsApp, supermarket credit)
+        # so they don't read as generic insurance copy.
+        templates = [
+            ("cash_incentive", "Get 100 AED supermarket credit when you start or renew your motor policy this month — credited within 24 hours."),
+            ("discount", "5% off your first year of home contents cover, with no premium hike at renewal if you don't claim."),
+            ("free_trial", "First month of motor cover free when you switch — no auto-renewal, no card-on-file required to start."),
+            ("public_social", "Post a 30-second TikTok review of your claim experience with #InsuredAndPaid and we'll add 50 AED to your wallet."),
+            ("claim_story", "Read three real customer claim stories from Sharjah families on our site, then book a 10-minute WhatsApp call with a broker."),
+            ("broker_advisor", "Free 20-minute call with a licensed UAE insurance advisor — Arabic, Hindi-Urdu, Tagalog, Malayalam, or English, your pick."),
+            ("language_service", "All policy documents and renewal SMS available in Arabic, Hindi-Urdu, Malayalam, Tagalog and English — toggle in the app."),
+            ("bundle", "Bundle motor + home contents and we'll cover one personal-belongings claim per year up to 2,000 AED with no excess."),
+            ("loyalty_multi_year", "Lock in your premium for two years — no mid-term price increase, even if your no-claims streak breaks once."),
+            ("referral", "Refer a family member or flatmate and you both get 75 AED off your next renewal — no cap, no expiry."),
+            ("renewal_convenience", "Renewal SMS sent in your preferred language 30 days before expiry, with a one-tap WhatsApp link to compare quotes."),
+            ("event_tied", "National Day promotion: motor policies bought between Dec 1-3 get free roadside assistance for 12 months."),
+            ("mobile_first", "Buy a motor or home contents policy entirely from your phone in under 4 minutes — no signature, no scanner."),
+            ("partnership", "Pay your premium with select Etisalat or du wallets and we'll waive the admin fee — small thing, but it's yours."),
+            ("educational", "Free downloadable explainer in 5 languages: 'What your UAE health insurance actually covers (and what it doesn't)'."),
+            ("whatsapp_concierge", "Add our WhatsApp concierge: claims, quotes, and policy questions in your preferred language — no IVR, no email loops."),
+            ("specialty_hook", "Specialty cover for pet, jewellery, or laptop — schedule items individually, swap items mid-policy without paperwork."),
+            ("customer_of_month", "Each month we feature one customer's claim story (with permission) and donate 500 AED to a UAE charity in their name."),
+            ("sustainable", "Switch to paperless docs and we'll plant a ghaf tree in the UAE on your behalf for every renewal."),
+            ("aspirational_prize", "Renew this quarter and enter a draw for a week's family staycation at a UAE resort — one winner per emirate."),
+        ]
+
+        # Light goal/brand-aware tweaks to the rationale string.
+        target_hint = ""
+        if "south_asian" in seg_l:
+            target_hint = "Calibrated for South Asian segments where price clarity and language access drive trust."
+        elif "filipino" in seg_l:
+            target_hint = "Plays well with Filipino segments who share offers in WhatsApp and Facebook circles."
+        elif "emirati" in seg_l:
+            target_hint = "Stays away from public-imagery hooks; favours broker, language, and family channels."
+        elif "western_expat" in seg_l:
+            target_hint = "Leans on convenience, mobile-first, and credibility signals over price hooks."
+
+        ideas: list[dict] = []
+        for i, (angle, text) in enumerate(templates, start=1):
+            rationale_bits = [f"angle: {angle}"]
+            if target_hint:
+                rationale_bits.append(target_hint)
+            if cultural:
+                rationale_bits.append(f"current moment: {cultural[:120]}")
+            ideas.append(
+                {
+                    "id": f"idea_{i}",
+                    "text": text,
+                    "angle": angle,
+                    "rationale": " · ".join(rationale_bits),
+                }
+            )
+
+        # Add a tiny bit of variation so two consecutive runs aren't identical.
+        rng.shuffle(ideas)
+        # Re-id so they read 1..20 in shuffled order.
+        for i, idea in enumerate(ideas, start=1):
+            idea["id"] = f"idea_{i}"
+
+        return json.dumps({"ideas": ideas}, ensure_ascii=False)
+
     def _generic(self, user_text: str, rng: random.Random) -> str:
         return json.dumps(
             {
@@ -1158,7 +1237,77 @@ class LLMClient:
         query: str,
         max_tokens: int = 2048,
     ) -> LLMResponse:
-        raise NotImplementedError("Web-search-enabled call wired in Step 9")
+        """Sonnet + Anthropic ``web_search`` server tool.
+
+        Gated on ``settings.use_real_llm`` exactly like the other call paths;
+        when use_real_llm is False, returns a deterministic stub so callers
+        can still run end-to-end at zero cost.
+        """
+        log_path = self.settings.data_dir / "llm.log"
+        logger = _get_logger(log_path)
+
+        if not self.settings.use_real_llm:
+            t0 = time.perf_counter()
+            await asyncio.sleep(0.01)
+            stub = (
+                "{\n"
+                '  "current_news_summary": "[mock-web] UAE motor and health rates competitive; '
+                'digital onboarding push by regulator continues.",\n'
+                '  "cultural_moment": "[mock-web] Summer outbound travel season; school-year fees '
+                'pressure on parents.",\n'
+                '  "category_signals": ["aggregators dominate motor", "bancassurance dominates life"],\n'
+                '  "recent_competitor_activity": ["price-led motor campaign", "education-savings push"]\n'
+                "}"
+            )
+            dt = time.perf_counter() - t0
+            cost = self._estimate_cost(SONNET_MODEL, len(query) // 4, len(stub) // 4)
+            logger.info(
+                f"MOCK_WEB model={SONNET_MODEL} in_toks={len(query)//4} "
+                f"out_toks={len(stub)//4} cost_usd={cost:.6f} duration_s={dt:.3f}"
+            )
+            return LLMResponse(
+                text=stub,
+                input_tokens=len(query) // 4,
+                output_tokens=len(stub) // 4,
+                model=SONNET_MODEL,
+                duration_s=dt,
+                cost_usd=cost,
+                mock=True,
+            )
+
+        async with self._sonnet_sem:
+            client = _get_anthropic_client(self.settings.anthropic_api_key)
+            timeout = self.settings.llm_timeout_seconds
+            t0 = time.perf_counter()
+            kwargs: dict = {
+                "model": SONNET_MODEL,
+                "max_tokens": max_tokens,
+                "messages": [{"role": "user", "content": query}],
+                "tools": [{"type": "web_search_20250305", "name": "web_search"}],
+            }
+            resp = await asyncio.wait_for(
+                client.messages.create(**kwargs), timeout=timeout
+            )
+            dt = time.perf_counter() - t0
+            text = "".join(
+                block.text for block in resp.content if getattr(block, "type", None) == "text"
+            )
+            in_toks = resp.usage.input_tokens
+            out_toks = resp.usage.output_tokens
+            cost = self._estimate_cost(SONNET_MODEL, in_toks, out_toks)
+            logger.info(
+                f"REAL_WEB model={SONNET_MODEL} in_toks={in_toks} out_toks={out_toks} "
+                f"cost_usd={cost:.6f} duration_s={dt:.3f}"
+            )
+            return LLMResponse(
+                text=text,
+                input_tokens=in_toks,
+                output_tokens=out_toks,
+                model=SONNET_MODEL,
+                duration_s=dt,
+                cost_usd=cost,
+                mock=False,
+            )
 
     # --- internals ---
 

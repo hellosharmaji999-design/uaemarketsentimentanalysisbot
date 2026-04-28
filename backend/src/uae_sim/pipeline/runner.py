@@ -33,6 +33,7 @@ from ..models import (
 from .stage2_adversarial import run_adversarial
 from .stage3_stakes import STAKE_TYPES, run_stakes
 from .stage4_equilibrium import run_equilibrium
+from .stage1_generate import run_generate, select_diverse
 from .stage5_synthesis import (
     run_synthesis,
     save_report_markdown,
@@ -465,34 +466,45 @@ async def run_full(
         doc = yaml.safe_load(f)
 
     mode = doc.get("mode", "reaction")
-    if mode != "reaction":
-        print("--full only supports reaction mode for now (Stage 1 lands in Step 9).", file=sys.stderr)
+    top_n = int(doc.get("top_n", 6))
+
+    if mode == "reaction":
+        campaign_text = doc.get("campaign_text")
+        if not campaign_text:
+            print("brief.yaml must include campaign_text for reaction mode", file=sys.stderr)
+            return 2
+        alternatives = doc.get("alternatives") or []
+        ideas: list[dict] = [{"id": "idea_a", "text": campaign_text}]
+        for i, alt in enumerate(alternatives, start=2):
+            if isinstance(alt, str):
+                ideas.append({"id": f"idea_{chr(96 + i)}", "text": alt})
+            else:
+                ideas.append(
+                    {"id": str(alt.get("id") or f"idea_{chr(96 + i)}"), "text": str(alt["text"])}
+                )
+        brief = Brief(
+            mode=RunMode.reaction,
+            campaign_text=campaign_text,
+            brand_context=doc.get("brand_context"),
+            target_segments=doc.get("target_segments"),
+        )
+        generated_pool: list[dict] = []
+    elif mode == "generate":
+        goal_text = doc.get("goal_text")
+        if not goal_text:
+            print("brief.yaml must include goal_text for generate mode", file=sys.stderr)
+            return 2
+        brief = Brief(
+            mode=RunMode.generate,
+            goal_text=goal_text,
+            brand_context=doc.get("brand_context"),
+            target_segments=doc.get("target_segments"),
+        )
+        ideas = []  # filled by Stage 1 below
+        generated_pool = []
+    else:
+        print(f"unknown mode: {mode!r}", file=sys.stderr)
         return 2
-
-    campaign_text = doc.get("campaign_text")
-    if not campaign_text:
-        print("brief.yaml must include campaign_text for reaction mode", file=sys.stderr)
-        return 2
-
-    # Stage 3/4 work better with multiple ideas. The brief may include
-    # `alternatives` — a hand-written control set the user wants compared
-    # against their proposed campaign.
-    alternatives = doc.get("alternatives") or []
-    ideas: list[dict] = [{"id": "idea_a", "text": campaign_text}]
-    for i, alt in enumerate(alternatives, start=2):
-        if isinstance(alt, str):
-            ideas.append({"id": f"idea_{chr(96 + i)}", "text": alt})
-        else:
-            ideas.append(
-                {"id": str(alt.get("id") or f"idea_{chr(96 + i)}"), "text": str(alt["text"])}
-            )
-
-    brief = Brief(
-        mode=RunMode.reaction,
-        campaign_text=campaign_text,
-        brand_context=doc.get("brand_context"),
-        target_segments=doc.get("target_segments"),
-    )
     run_id = await _create_run(brief)
     print(f"run_id={run_id}", file=sys.stderr)
 
@@ -507,6 +519,29 @@ async def run_full(
     )
 
     total_cost = 0.0
+
+    # Stage 1 — only in generate mode
+    if mode == "generate":
+        print("Running Stage 1 (idea generator)...", file=sys.stderr)
+        typed, generated_pool, gen_resp = await run_generate(brief, kb, world_state)
+        total_cost += gen_resp.cost_usd
+        await _log_event(
+            run_id,
+            stage="stage1_generate",
+            event_type="stage_complete",
+            payload={
+                "n_generated": len(generated_pool),
+                "ideas": generated_pool,
+                "cost_usd": gen_resp.cost_usd,
+            },
+        )
+        # Pick a diverse subset to feed into stages 2-5.
+        selected = select_diverse(generated_pool, n=top_n)
+        ideas = [{"id": s["id"], "text": s["text"]} for s in selected]
+        print(
+            f"  generated {len(generated_pool)} ideas, picked {len(ideas)} for downstream",
+            file=sys.stderr,
+        )
 
     # Stage 2 — once per idea
     print("Running Stage 2 (adversarial gauntlet) per idea...", file=sys.stderr)

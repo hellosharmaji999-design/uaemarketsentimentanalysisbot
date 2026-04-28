@@ -1,0 +1,8 @@
+mode: generate
+goal_text: "Grow new motor-insurance customer acquisition among Filipino and South Asian working-class segments in Sharjah and the Northern Emirates over the next quarter."
+brand_context: "Mid-tier UAE-based motor + home insurer. Brand voice: warm, slightly cheeky, family-first. Strong claim-handling track record but underweight in working-class diaspora awareness."
+target_segments:
+  - "filipino_se_asian"
+  - "south_asian_working_class"
+  - "south_asian_professional"
+top_n: 6
