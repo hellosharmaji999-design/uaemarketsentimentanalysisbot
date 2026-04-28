@@ -707,6 +707,9 @@ async def _execute_full_run(
             "rankings": s3_result.idea_rankings,
             "by_nationality": s3_detail["by_nationality"],
             "by_archetype": s3_detail["by_archetype"],
+            "by_emirate": s3_detail["by_emirate"],
+            "by_nationality_archetype": s3_detail["by_nationality_archetype"],
+            "segment_voter_counts": s3_detail["segment_voter_counts"],
         }
         await _log("stage3_stakes", "stage_complete", {**s3_payload, "cost_usd": s3_cost})
 

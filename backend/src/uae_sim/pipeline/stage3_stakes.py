@@ -240,6 +240,11 @@ async def run_stakes(
     by_nat: dict[str, dict[str, Counter[str]]] = defaultdict(lambda: {st: Counter() for st in STAKE_TYPES})
     by_arch: dict[str, dict[str, Counter[str]]] = defaultdict(lambda: {st: Counter() for st in STAKE_TYPES})
     by_income: dict[str, dict[str, Counter[str]]] = defaultdict(lambda: {st: Counter() for st in STAKE_TYPES})
+    by_emirate: dict[str, dict[str, Counter[str]]] = defaultdict(lambda: {st: Counter() for st in STAKE_TYPES})
+    # 2-D grid for the segment table on the runs detail page.
+    by_nat_arch: dict[str, dict[str, dict[str, Counter[str]]]] = defaultdict(
+        lambda: defaultdict(lambda: {st: Counter() for st in STAKE_TYPES})
+    )
 
     n_money_voters = 0  # money_pick can be None — denominator differs.
     n_social_voters = 0  # require both picks to count
@@ -251,33 +256,27 @@ async def run_stakes(
         nat = agent.nationality.value
         arch = agent.archetype.value
         inc = agent.income_tier.value
+        emi = agent.emirate.value
+
+        def _bump(stake: str, idea_id: str) -> None:
+            overall[stake][idea_id] += 1
+            by_nat[nat][stake][idea_id] += 1
+            by_arch[arch][stake][idea_id] += 1
+            by_income[inc][stake][idea_id] += 1
+            by_emirate[emi][stake][idea_id] += 1
+            by_nat_arch[nat][arch][stake][idea_id] += 1
 
         if picks["attention_pick"]:
-            overall["attention"][picks["attention_pick"]] += 1
-            by_nat[nat]["attention"][picks["attention_pick"]] += 1
-            by_arch[arch]["attention"][picks["attention_pick"]] += 1
-            by_income[inc]["attention"][picks["attention_pick"]] += 1
-
+            _bump("attention", picks["attention_pick"])
         if picks["money_pick"]:
             n_money_voters += 1
-            overall["money"][picks["money_pick"]] += 1
-            by_nat[nat]["money"][picks["money_pick"]] += 1
-            by_arch[arch]["money"][picks["money_pick"]] += 1
-            by_income[inc]["money"][picks["money_pick"]] += 1
-
+            _bump("money", picks["money_pick"])
         if len(picks["social_picks"]) == 2:
             n_social_voters += 1
             for sid in picks["social_picks"]:
-                overall["social"][sid] += 1
-                by_nat[nat]["social"][sid] += 1
-                by_arch[arch]["social"][sid] += 1
-                by_income[inc]["social"][sid] += 1
-
+                _bump("social", sid)
         if picks["action_pick"]:
-            overall["action"][picks["action_pick"]] += 1
-            by_nat[nat]["action"][picks["action_pick"]] += 1
-            by_arch[arch]["action"][picks["action_pick"]] += 1
-            by_income[inc]["action"][picks["action_pick"]] += 1
+            _bump("action", picks["action_pick"])
 
         detail_rows.append(
             {
@@ -324,6 +323,21 @@ async def run_stakes(
     nat_n: dict[str, int] = Counter(a.nationality.value for a in sample)
     arch_n: dict[str, int] = Counter(a.archetype.value for a in sample)
     inc_n: dict[str, int] = Counter(a.income_tier.value for a in sample)
+    emi_n: dict[str, int] = Counter(a.emirate.value for a in sample)
+
+    # 2-D table: nationality -> archetype -> stake -> idea_id -> share.
+    nat_arch_n: dict[str, dict[str, int]] = defaultdict(lambda: Counter())
+    for a in sample:
+        nat_arch_n[a.nationality.value][a.archetype.value] += 1
+    by_nat_arch_table: dict[str, dict[str, dict[str, dict[str, float]]]] = {}
+    for nat, arch_map in by_nat_arch.items():
+        by_nat_arch_table[nat] = {}
+        for arch, st_map in arch_map.items():
+            cell_n = nat_arch_n[nat].get(arch, 0) or 1
+            by_nat_arch_table[nat][arch] = {
+                st: {iid: round(cnt / cell_n, 4) for iid, cnt in st_map[st].items()}
+                for st in STAKE_TYPES
+            }
 
     detail = {
         "ideas": canonical,
@@ -333,6 +347,14 @@ async def run_stakes(
         "by_nationality": _segment_table(by_nat, nat_n),
         "by_archetype": _segment_table(by_arch, arch_n),
         "by_income": _segment_table(by_income, inc_n),
+        "by_emirate": _segment_table(by_emirate, emi_n),
+        "by_nationality_archetype": by_nat_arch_table,
+        "segment_voter_counts": {
+            "by_nationality": dict(nat_n),
+            "by_archetype": dict(arch_n),
+            "by_income": dict(inc_n),
+            "by_emirate": dict(emi_n),
+        },
         "agent_picks": detail_rows,
     }
 
