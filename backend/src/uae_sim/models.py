@@ -94,6 +94,14 @@ class RunStatus(str, Enum):
     failed = "failed"
 
 
+class ValidationStatus(str, Enum):
+    """Whether a run's predictions have been checked against real-world outcomes."""
+
+    unverified = "unverified"
+    partially_verified = "partially_verified"
+    verified = "verified"
+
+
 # --- Language profile ---------------------------------------------------------
 
 
@@ -207,7 +215,17 @@ class Run(BaseModel):
     id: str = Field(default_factory=_new_id)
     brief: Brief
     status: RunStatus = RunStatus.pending
+    validation_status: ValidationStatus = ValidationStatus.unverified
     created_at: datetime = Field(default_factory=_utcnow)
     completed_at: datetime | None = None
     total_cost_usd: float = 0.0
     stage_outputs: dict[str, dict] = Field(default_factory=dict)
+
+
+class RealOutcome(BaseModel):
+    """User-logged real-world outcome against a past run/idea prediction."""
+
+    run_id: str
+    idea_id: str
+    outcome_json: dict = Field(default_factory=dict)
+    recorded_at: datetime = Field(default_factory=_utcnow)

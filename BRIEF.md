@@ -35,6 +35,8 @@ The end-user is a marketing strategist deciding what campaign to run. The produc
 - A run costs under $5 in Anthropic API calls
 - Code is modular enough that prompts, agent counts, and segments can be tweaked without rewrites
 
+This is an in-house validation tool, not a product for sale. The user is the audience. Optimize for: introspection (the user can always see why the system reached a conclusion), iteration speed (prompts and segments are easy to tweak), and honest tracking (the system records every prediction so its accuracy can be measured against real outcomes over time). Polish, multi-user features, and production hardening are explicit non-goals.
+
 ---
 
 ## 2. Locked architectural decisions
@@ -90,6 +92,14 @@ In **reaction mode**, Stage 1 is skipped — the user-supplied campaign IS the i
 - Equilibrium-stage network animation
 - Validation against real campaigns (we'll design hooks but not build)
 - Any feature not explicitly named in this brief
+
+### Validation & introspection (always-on)
+
+- Every run's predictions are persisted to the `runs` and `reactions` tables with a `validation_status` field defaulting to `unverified`.
+- Each run gets a stable `run_id` (UUID) that survives across reboots and can be referenced later.
+- The DB schema includes a `real_outcomes` table (`run_id`, `idea_id`, `outcome_json`, `recorded_at`) for later reconciliation. Empty for now, but the schema must exist from Step 1.
+- Every recommendation in the final synthesis report links back to the underlying critic objections, stakes votes, and equilibrium trajectory data.
+- Every UI view supports an "Inspect" mode that shows the underlying agent reasoning, not just the aggregate.
 
 ---
 

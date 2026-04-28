@@ -483,47 +483,100 @@ Step Complete summary. **STOP.** Wait for confirmation.
 
 ---
 
-## Step 11 — Frontend: brief input, progress feed, UAE map, segment grid
+## Step 11 — Frontend: brief input, progress feed, results views
 
 ### Goal
-Build the minimal React UI: submit a brief, watch progress, view results on map + grid.
+Build the React UI: submit a brief, watch progress, view results on UAE map + segment grid.
 
 ### Why this step exists
-This is what makes the prototype demo-able and decision-useful.
+Visual segment differences are easier to read than Markdown tables. Even for in-house use, the grid and map speed up "does this prediction feel right?" judgment by an order of magnitude.
 
 ### Deliverables
-- `frontend/src/app/page.tsx` — landing page with `BriefForm` (mode selector, campaign or goal text, optional segment filters)
+- `frontend/src/app/page.tsx` — landing page with `BriefForm`
+  - Mode selector (reaction / generate)
+  - Campaign text or goal text
+  - Optional: target segment filters, language constraints, brand context
 - `frontend/src/app/runs/[id]/page.tsx` — run page with three sections:
-  - `ProgressFeed` — SSE-driven, shows current stage + completion %
-  - `UAEMap` — D3 + SVG, fills emirates by aggregate sentiment, click for segment breakdown
-  - `SegmentGrid` — sortable table, rows = nationality, cols = archetype, cells = predicted reception score with color
-- `frontend/src/components/AgentInspector.tsx` — modal showing a sampled agent's persona and reaction when clicked
-- `frontend/src/lib/api.ts` + `sse.ts` — API + SSE clients
-- `frontend/src/data/uae-emirates.json` — topojson of UAE emirate boundaries (you'll need to source or hand-author this; if topojson too heavy, use a stylized hand-drawn SVG with 4 emirate paths)
-- Tailwind styling — clean, professional, no design flourishes
+  - `ProgressFeed` (SSE-driven, shows current stage + percent complete + estimated cost so far)
+  - `UAEMap` (D3 + SVG, fills emirates by aggregate sentiment, click = segment breakdown)
+  - `SegmentGrid` (sortable table: rows = nationality, cols = archetype, cells = predicted reception score with color coding)
+- `frontend/src/app/runs/page.tsx` — index of all past runs (date, brief summary, status, cost, accuracy verdict if recorded)
+- `frontend/src/components/AgentInspector.tsx` — modal showing agent persona + their specific reaction
+- `frontend/src/lib/api.ts` + `lib/sse.ts`
+- `frontend/src/data/uae-emirates.json` — topojson of UAE emirates (or a hand-authored stylized SVG with 4 emirate paths if topojson is too heavy)
+- Tailwind styling — clean, professional, no flourishes
 
 ### Definition of done
 - User can submit a brief from the UI
-- Progress feed updates live as the pipeline runs
+- Progress feed updates live as the pipeline runs, including cumulative cost
 - After completion, map and grid render with real data
-- Clicking any cell or emirate opens an inspector with detail
+- Past runs index is accessible at `/runs`
+- Clicking any cell, emirate, or agent opens an inspector with detail
 
 ### Manual test
 With backend running:
-
 1. Visit http://localhost:3000
 2. Submit a pet campaign brief
-3. Watch progress feed update
+3. Watch progress feed update through all stages
 4. Verify map fills with color when complete
-5. Click an emirate — see segment breakdown
-6. Click a grid cell — see sample agents + reactions
+5. Click an emirate → see segment breakdown
+6. Click a grid cell → see sample agents + reactions
+7. Visit `/runs` → see this run + past runs in the list
 
 ### Gate
 Step Complete summary. **STOP.** Wait for confirmation.
 
 ---
 
-## After Step 11
+## Step 12 — Introspection mode + validation hooks
+
+### Goal
+Make the *reasoning* behind every recommendation visible in the UI, and add the structure for recording real campaign outcomes against past predictions.
+
+### Why this step exists
+For an in-house tool, "trust the AI" is not a viable operating mode. The user must be able to audit *why* a recommendation surfaced — which agents objected, who staked attention/money on what, how the idea evolved during equilibrium — and must be able to log "what actually happened" later to grade the system's accuracy honestly.
+
+### Deliverables
+
+**Backend additions:**
+- `backend/src/uae_sim/api/routes.py` — new endpoints:
+  - `GET /runs/{id}/introspect/{idea_id}` — returns full reasoning trail for one idea: critic outputs, stakes votes per agent, equilibrium round-by-round trajectory, sampled agent reactions
+  - `POST /runs/{id}/outcomes` — record real-world outcome JSON against a past prediction (free-form for now: `{"campaign_ran": true, "actual_engagement": "...", "notes": "..."}`)
+  - `GET /runs/{id}/outcomes` — retrieve recorded outcomes
+- `backend/src/uae_sim/db.py` — ensure `real_outcomes` table exists (should have been created in Step 1; verify and document the schema explicitly here)
+
+**Frontend additions:**
+- `frontend/src/components/IdeaIntrospector.tsx` — drill-down panel for one idea:
+  - Tab 1: critic objections (grouped by demographic critic)
+  - Tab 2: stakes results (heatmap by segment, per stake type)
+  - Tab 3: equilibrium trajectory (line chart of sentiment over rounds, segmented by nationality)
+  - Tab 4: representative agent reactions (sample of 5-10 agents, full persona + reaction visible)
+- `frontend/src/components/OutcomeLogger.tsx` — form to record real-world outcomes against any past run idea (free text + structured fields for engagement metrics, lift estimates, surprise notes)
+- `frontend/src/app/runs/[id]/page.tsx` — add "Inspect" button to every recommendation in the synthesis report; clicking opens `IdeaIntrospector`. Add "Log outcome" button to every past run idea; opens `OutcomeLogger`.
+- `frontend/src/app/runs/page.tsx` — add a column showing "Outcome logged?" yes/no, and "Verdict" if the user recorded one (free-form for v1: thumbs up/down/mixed/unknown)
+
+### Definition of done
+- For any past run, the user can drill into any final recommendation and see the underlying reasoning across all 4 tabs
+- The user can log a real-world outcome against any past idea, and that outcome persists in DB and shows on the runs index
+- Empty/unverified states render cleanly (most past runs won't have outcomes logged)
+- Every recommendation in every report has a working "Inspect" button
+
+### Manual test
+1. Run a full pipeline (reuse the run from Step 11)
+2. On the run results page, click "Inspect" on the top-ranked recommendation
+3. Verify all 4 tabs populate: critics, stakes, equilibrium, sample reactions
+4. Click "Log outcome" on the same idea, fill in: `{"campaign_ran": false, "notes": "test entry"}`, submit
+5. Visit `/runs` index → verify the outcome appears in that row
+6. Reload the run page → verify the logged outcome persists
+
+### Gate
+Step Complete summary. **STOP.** Wait for confirmation.
+
+**v1 is now feature-complete.** Use it for several real briefs over the coming weeks. Log real outcomes when campaigns actually run. The accuracy data accumulates passively.
+
+---
+
+## After Step 12
 
 The v1 prototype is complete. The user runs it through several real briefs, validates predictions against domain knowledge, and identifies what to improve in v2.
 
