@@ -31,6 +31,7 @@ from ..models import (
 )
 from .stage2_adversarial import run_adversarial
 from .stage3_stakes import STAKE_TYPES, run_stakes
+from .stage4_equilibrium import run_equilibrium
 
 
 # --- DB helpers ---------------------------------------------------------------
@@ -313,16 +314,138 @@ async def run_stage3(ideas_file: str, sample_size: int, seed: int | None) -> int
     return 0
 
 
+# --- stage 4 driver -----------------------------------------------------------
+
+
+async def run_stage4(ideas_file: str, top_n: int, rounds: int, network_size: int, seed: int | None) -> int:
+    import yaml
+
+    await init_db()
+    agents = await _load_all_agents()
+    if not agents:
+        print(
+            "No agents in DB. Run: uv run python -m uae_sim.agents.seed_db --n 200",
+            file=sys.stderr,
+        )
+        return 2
+
+    with open(ideas_file, "r", encoding="utf-8") as f:
+        doc = yaml.safe_load(f)
+    raw_ideas = doc.get("ideas") if isinstance(doc, dict) else doc
+    if not raw_ideas:
+        print(f"No ideas in {ideas_file}", file=sys.stderr)
+        return 2
+    raw_ideas = raw_ideas[:top_n]
+
+    brief = Brief(
+        mode=RunMode.generate,
+        goal_text=f"Stage 4 equilibrium against {len(raw_ideas)} ideas, {rounds} rounds, n={network_size}",
+    )
+    run_id = await _create_run(brief)
+    print(f"run_id={run_id}", file=sys.stderr)
+
+    kb = load_knowledge()
+    world_state = await fetch_world_state(brief)
+
+    await _log_event(
+        run_id,
+        stage="stage4_equilibrium",
+        event_type="stage_started",
+        payload={
+            "n_ideas": len(raw_ideas),
+            "rounds": rounds,
+            "network_size": network_size,
+        },
+    )
+
+    t0 = datetime.now(timezone.utc)
+    try:
+        result, details, total_cost = await run_equilibrium(
+            ideas=raw_ideas,
+            kb=kb,
+            agents=agents,
+            world_state=world_state,
+            rounds=rounds,
+            network_size=network_size,
+            seed=seed,
+        )
+    except Exception as exc:  # noqa: BLE001
+        await _log_event(
+            run_id,
+            stage="stage4_equilibrium",
+            event_type="stage_failed",
+            payload={"error": f"{type(exc).__name__}: {exc}"},
+        )
+        await _complete_run(run_id, RunStatus.failed, 0.0)
+        raise
+
+    dt = (datetime.now(timezone.utc) - t0).total_seconds()
+
+    await _log_event(
+        run_id,
+        stage="stage4_equilibrium",
+        event_type="stage_complete",
+        payload={
+            "trajectories": result.idea_trajectories,
+            "details": [
+                {k: v for k, v in d.items() if k != "agent_trajectories"}
+                for d in details
+            ],
+            "duration_s": dt,
+            "total_cost_usd": total_cost,
+        },
+    )
+    await _complete_run(run_id, RunStatus.complete, total_cost)
+
+    print("=" * 78)
+    print("Stage 4 — Equilibrium simulation")
+    print(
+        f"{len(raw_ideas)} ideas × n={network_size} × {rounds} rounds   "
+        f"duration {dt:.1f}s   cost ${total_cost:.4f}"
+    )
+    for d in details:
+        idea = d["idea"]
+        print()
+        print(f"  {idea['id']} :: {idea['text'][:70]}")
+        print(
+            f"    network: {d['network']['nodes']} nodes, {d['network']['edges']} edges, "
+            f"mean_deg={d['network']['mean_degree']}, components={d['network']['components']}"
+        )
+        print(
+            f"    {'round':>5}  {'mean':>6}  {'std':>6}  {'min':>6}  {'max':>6}  {'action':>6}"
+        )
+        for s in d["summaries"]:
+            print(
+                f"    {s['round']:>5}  "
+                f"{s['mean_sentiment']:>+6.2f}  {s['std_sentiment']:>6.3f}  "
+                f"{s['min_sentiment']:>+6.2f}  {s['max_sentiment']:>+6.2f}  "
+                f"{s['mean_action_likelihood']:>6.2f}"
+            )
+        print(
+            f"    amplifiers={d['amplifiers']}  killers={d['killers']}  "
+            f"flips_to_+={d['flips_to_positive']}  flips_to_-={d['flips_to_negative']}"
+        )
+        print(f"    verdict: {d['verdict']}")
+        print("    delta sentiment by nationality:")
+        for k, v in sorted(d["nationality_delta_mean"].items(), key=lambda kv: -kv[1]):
+            print(f"      {k:<28}  {v:+.2f}")
+    print("=" * 78)
+    return 0
+
+
 # --- CLI ----------------------------------------------------------------------
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run a single pipeline stage in isolation.")
-    parser.add_argument("--stage", type=int, required=True, choices=[2, 3], help="Stage number")
+    parser.add_argument("--stage", type=int, required=True, choices=[2, 3, 4], help="Stage number")
     parser.add_argument("--idea", type=str, help="Campaign idea text (Stage 2)")
-    parser.add_argument("--ideas-file", type=str, help="YAML file with idea list (Stage 3)")
+    parser.add_argument("--ideas-file", type=str, help="YAML file with idea list (Stage 3 / 4)")
     parser.add_argument("--sample-size", type=int, default=100, help="Stage 3 sample size")
-    parser.add_argument("--seed", type=int, default=None, help="RNG seed for sampling")
+    parser.add_argument("--top-n", type=int, default=3, help="Stage 4: take first N ideas from file")
+    parser.add_argument("--rounds", type=int, default=4, help="Stage 4 rounds")
+    parser.add_argument("--network-size", type=int, default=50, help="Stage 4 network size")
+    parser.add_argument("--seed", type=int, default=None, help="RNG seed for sampling/network")
     args = parser.parse_args()
 
     if args.stage == 2:
@@ -333,6 +456,12 @@ def main() -> int:
         if not args.ideas_file:
             parser.error("--ideas-file is required for --stage 3")
         return asyncio.run(run_stage3(args.ideas_file, args.sample_size, args.seed))
+    if args.stage == 4:
+        if not args.ideas_file:
+            parser.error("--ideas-file is required for --stage 4")
+        return asyncio.run(
+            run_stage4(args.ideas_file, args.top_n, args.rounds, args.network_size, args.seed)
+        )
     parser.error(f"Stage {args.stage} not yet implemented")
     return 2  # unreachable
 

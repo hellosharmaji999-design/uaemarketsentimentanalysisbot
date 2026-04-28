@@ -106,6 +106,8 @@ class _MockLLM:
             return self._critic(user_text, rng)
         if "STAKES TASK" in user_text:
             return self._stakes(user_text, rng)
+        if "EQUILIBRIUM TASK" in user_text:
+            return self._equilibrium(user_text, rng)
         return self._generic(user_text, rng)
 
     @staticmethod
@@ -586,6 +588,148 @@ class _MockLLM:
                 "action_pick": action,
             }
         )
+
+    def _equilibrium(self, user_text: str, rng: random.Random) -> str:
+        nationality = self._extract("nationality cluster", user_text) or "other"
+        income = self._extract("income tier", user_text) or "aed_5_15k"
+        archetype = self._extract("insurance archetype", user_text) or "mandatory_motor"
+
+        # Extract idea text
+        idea = ""
+        if "IDEA\n" in user_text:
+            after = user_text.split("IDEA\n", 1)[1]
+            idea = after.split("\n\n", 1)[0].strip()
+        idea_l = idea.lower()
+        cues = {
+            "public_share": any(k in idea_l for k in ["instagram", "tiktok", "post", "share", "hashtag", "#"]),
+            "luxury_prize": "mercedes" in idea_l or "iphone" in idea_l,
+            "cash": any(k in idea_l for k in ["aed credit", "cashback", "credit ", " aed when", "100 aed", "200 aed", "free", "supermarket credit"]),
+            "discount": any(k in idea_l for k in ["%", "discount", "reduced", "cheaper"]),
+            "claim_story": any(k in idea_l for k in ["claim", "story", "real customer"]),
+            "broker": "broker" in idea_l or "advisor" in idea_l,
+            "language_arabic": "arabic" in idea_l,
+            "bland": any(k in idea_l for k in ["new logo", "updated website", "rebrand"]),
+        }
+
+        # Round 1 base sentiment from agent × cue
+        base = 0.0
+        if cues["luxury_prize"]:
+            base += 0.4 if income in ("under_5k", "aed_5_15k") else -0.1
+        if cues["public_share"]:
+            base += {
+                "emirati": -0.5,
+                "arab_expat": -0.2,
+                "south_asian_working_class": -0.1,
+                "filipino_se_asian": 0.4,
+                "south_asian_professional": 0.1,
+                "western_expat": -0.05,
+            }.get(nationality, 0.0)
+        if cues["cash"] and income in ("under_5k", "aed_5_15k"):
+            base += 0.45
+        if cues["cash"] and income in ("aed_40_80k", "aed_80k_plus"):
+            base += 0.05
+        if cues["discount"] and archetype in ("mandatory_motor", "mandatory_health"):
+            base += 0.3
+        if cues["claim_story"]:
+            base += 0.25 if archetype in ("life_savings", "specialty") else 0.05
+        if cues["broker"] and archetype == "specialty":
+            base += 0.45
+        if cues["language_arabic"] and nationality in ("emirati", "arab_expat"):
+            base += 0.15
+        if cues["bland"]:
+            base -= 0.15
+
+        # Pull previous self if present
+        prev_self = None
+        m = re.search(
+            r"YOUR PREVIOUS POSITION\s*\n(.+?)\n\n",
+            user_text,
+            re.DOTALL,
+        )
+        if m:
+            block = m.group(1)
+            sm = re.search(r"sentiment_score=([-+]?[0-9.]+)", block)
+            am = re.search(r"action_likelihood=([0-9.]+)", block)
+            if sm and am:
+                prev_self = {
+                    "sentiment_score": float(sm.group(1)),
+                    "action_likelihood": float(am.group(1)),
+                }
+
+        # Pull neighbours (from list lines beginning with "- ")
+        nb_sentiments: list[float] = []
+        if "WHAT YOUR NEIGHBOURS SAID LAST ROUND" in user_text:
+            after = user_text.split("WHAT YOUR NEIGHBOURS SAID LAST ROUND", 1)[1]
+            block = after.split("EQUILIBRIUM TASK", 1)[0]
+            for line in block.splitlines():
+                m2 = re.search(r"sentiment=([-+]?[0-9.]+)", line)
+                if m2:
+                    nb_sentiments.append(float(m2.group(1)))
+
+        # Round 1 (no prev_self): start at base + jitter
+        if prev_self is None:
+            sentiment = base + rng.uniform(-0.2, 0.2)
+        else:
+            sentiment = prev_self["sentiment_score"]
+            if nb_sentiments:
+                avg_n = sum(nb_sentiments) / len(nb_sentiments)
+                # Conformity strength varies by nationality / archetype
+                conformity = {
+                    "emirati": 0.18,
+                    "arab_expat": 0.22,
+                    "south_asian_working_class": 0.32,
+                    "filipino_se_asian": 0.30,
+                    "south_asian_professional": 0.22,
+                    "western_expat": 0.15,
+                }.get(nationality, 0.22)
+                # Specialty archetype is stubborn (long-considered domain)
+                if archetype == "specialty":
+                    conformity *= 0.5
+                if archetype == "life_savings":
+                    conformity *= 0.7
+                # Polarisation: if neighbour avg is far from current self AND
+                # the agent comes from a high-pride cluster, push slightly
+                # AWAY from neighbours.
+                gap = avg_n - sentiment
+                if abs(gap) > 0.6 and nationality in ("emirati", "western_expat"):
+                    sentiment -= 0.08 * (1 if gap > 0 else -1)
+                else:
+                    sentiment += conformity * gap
+            # mild decay toward 0 if no movement (boredom)
+            sentiment *= 0.97
+            sentiment += rng.uniform(-0.06, 0.06)
+
+        sentiment = max(-1.0, min(1.0, round(sentiment, 3)))
+        # Action likelihood = function of sentiment + cue × demographic
+        base_action = 0.5 + 0.4 * sentiment
+        if cues["cash"] and income in ("under_5k", "aed_5_15k"):
+            base_action += 0.15
+        if cues["broker"] and archetype == "specialty":
+            base_action += 0.1
+        action = max(0.0, min(1.0, round(base_action + rng.uniform(-0.06, 0.06), 3)))
+
+        # Reasoning text — short, one sentence, references neighbours if any
+        if not nb_sentiments:
+            reasons = {
+                True: "First impression — this lands or doesn't given who I am.",
+                False: "First impression — feels off for someone in my situation.",
+            }
+            reasoning = reasons[sentiment > 0]
+        else:
+            avg_n = sum(nb_sentiments) / len(nb_sentiments)
+            if avg_n > sentiment + 0.2:
+                reasoning = "Hearing my circle warm up to it nudged me a bit closer."
+            elif avg_n < sentiment - 0.2:
+                reasoning = "Watching my circle dismiss it makes me question my own take."
+            else:
+                reasoning = "My neighbours and I are mostly on the same page; I'm holding firm."
+
+        payload = {
+            "sentiment_score": sentiment,
+            "action_likelihood": action,
+            "reasoning": reasoning,
+        }
+        return json.dumps(payload, ensure_ascii=False)
 
     def _generic(self, user_text: str, rng: random.Random) -> str:
         return json.dumps(

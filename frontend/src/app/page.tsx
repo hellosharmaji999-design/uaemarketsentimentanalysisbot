@@ -70,6 +70,46 @@ const DEFAULT_STAKE_IDEAS = [
 const STAKE_TYPES = ["attention", "money", "social", "action"] as const;
 type StakeType = (typeof STAKE_TYPES)[number];
 
+type Stage4Summary = {
+  round: number;
+  mean_sentiment: number;
+  std_sentiment: number;
+  mean_action_likelihood: number;
+  min_sentiment: number;
+  max_sentiment: number;
+  by_nationality_mean_sentiment: Record<string, number>;
+  by_archetype_mean_sentiment: Record<string, number>;
+};
+
+type Stage4Detail = {
+  idea: { id: string; text: string };
+  network: {
+    nodes: number;
+    edges: number;
+    mean_degree: number;
+    max_degree: number;
+    components: number;
+  };
+  summaries: Stage4Summary[];
+  amplifiers: number;
+  killers: number;
+  flips_to_positive: number;
+  flips_to_negative: number;
+  nationality_delta_mean: Record<string, number>;
+  archetype_delta_mean: Record<string, number>;
+  verdict: string;
+};
+
+type Stage4Response = {
+  run_id: string;
+  duration_s: number;
+  total_cost_usd: number;
+  use_real_llm: boolean;
+  rounds: number;
+  network_size: number;
+  details: Stage4Detail[];
+};
+
 type Stage3Response = {
   run_id: string;
   n_sampled: number;
@@ -139,6 +179,13 @@ export default function Home() {
   >("by_nationality");
   const [stakeStakeView, setStakeStakeView] = useState<StakeType>("attention");
 
+  const [eqIdeas, setEqIdeas] = useState<string[]>(DEFAULT_STAKE_IDEAS.slice(0, 3));
+  const [eqRounds, setEqRounds] = useState(4);
+  const [eqNetSize, setEqNetSize] = useState(50);
+  const [eqRunning, setEqRunning] = useState(false);
+  const [eqError, setEqError] = useState<string | null>(null);
+  const [eqResult, setEqResult] = useState<Stage4Response | null>(null);
+
   async function loadSummary() {
     try {
       const r = await fetch(`${API}/api/agents/summary`);
@@ -164,6 +211,36 @@ export default function Home() {
     loadSummary();
     loadRecent();
   }, []);
+
+  async function runStage4() {
+    setEqRunning(true);
+    setEqError(null);
+    setEqResult(null);
+    try {
+      const r = await fetch(`${API}/api/runs/stage4`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ideas: eqIdeas
+            .map((t, i) => ({ id: `idea_${String.fromCharCode(97 + i)}`, text: t.trim() }))
+            .filter((x) => x.text.length >= 4),
+          rounds: eqRounds,
+          network_size: eqNetSize,
+        }),
+      });
+      if (!r.ok) {
+        const text = await r.text();
+        throw new Error(`HTTP ${r.status}: ${text}`);
+      }
+      const data: Stage4Response = await r.json();
+      setEqResult(data);
+      loadRecent();
+    } catch (e) {
+      setEqError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setEqRunning(false);
+    }
+  }
 
   async function runStage3() {
     setStakeRunning(true);
@@ -650,6 +727,250 @@ export default function Home() {
                   </tbody>
                 </table>
               </div>
+            </div>
+          )}
+        </section>
+
+        {/* Stage 4 — Equilibrium */}
+        <section>
+          <h2 className="mb-3 text-lg font-semibold">
+            Equilibrium simulation (Stage 4) — does it survive social contact?
+          </h2>
+          <div className="rounded-lg border border-zinc-200 bg-white p-5">
+            <p className="mb-3 text-sm text-zinc-600">
+              Each idea is dropped into a synthetic{" "}
+              <span className="font-medium">{eqNetSize}-agent</span> social network and run for{" "}
+              <span className="font-medium">{eqRounds}</span> rounds. Every round, agents see how
+              their immediate neighbours felt last round and update.
+            </p>
+            <div className="space-y-2">
+              {eqIdeas.map((idea, i) => (
+                <div key={i} className="flex items-start gap-2">
+                  <span className="mt-2 w-16 shrink-0 font-mono text-xs text-zinc-500">
+                    idea_{String.fromCharCode(97 + i)}
+                  </span>
+                  <textarea
+                    value={idea}
+                    rows={2}
+                    onChange={(e) => {
+                      const next = [...eqIdeas];
+                      next[i] = e.target.value;
+                      setEqIdeas(next);
+                    }}
+                    className="w-full rounded-md border border-zinc-300 p-2 text-sm shadow-sm focus:border-zinc-900 focus:outline-none"
+                  />
+                  <button
+                    onClick={() => setEqIdeas(eqIdeas.filter((_, j) => j !== i))}
+                    disabled={eqIdeas.length <= 1}
+                    className="mt-1 rounded px-2 py-1 text-xs text-zinc-500 hover:text-red-600 disabled:opacity-40"
+                  >
+                    remove
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <button
+                onClick={() => eqIdeas.length < 5 && setEqIdeas([...eqIdeas, ""])}
+                disabled={eqIdeas.length >= 5}
+                className="rounded border border-zinc-300 px-3 py-1 text-xs text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
+              >
+                + add idea ({eqIdeas.length}/5)
+              </button>
+              <button
+                onClick={() => setEqIdeas(DEFAULT_STAKE_IDEAS.slice(0, 3))}
+                className="rounded border border-zinc-300 px-3 py-1 text-xs text-zinc-700 hover:bg-zinc-50"
+              >
+                reset to top-3 defaults
+              </button>
+              <label className="ml-auto text-xs text-zinc-600">
+                rounds:{" "}
+                <input
+                  type="number"
+                  min={2}
+                  max={6}
+                  value={eqRounds}
+                  onChange={(e) => setEqRounds(Number(e.target.value) || 4)}
+                  className="ml-1 w-16 rounded border border-zinc-300 px-2 py-1 text-xs"
+                />
+              </label>
+              <label className="text-xs text-zinc-600">
+                network:{" "}
+                <input
+                  type="number"
+                  min={10}
+                  max={80}
+                  value={eqNetSize}
+                  onChange={(e) => setEqNetSize(Number(e.target.value) || 50)}
+                  className="ml-1 w-16 rounded border border-zinc-300 px-2 py-1 text-xs"
+                />
+              </label>
+              <button
+                onClick={runStage4}
+                disabled={eqRunning || eqIdeas.every((i) => i.trim().length < 4)}
+                className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-zinc-800 disabled:cursor-not-allowed disabled:bg-zinc-400"
+              >
+                {eqRunning
+                  ? `Running ${eqIdeas.length} ideas × ${eqNetSize} agents × ${eqRounds} rounds…`
+                  : "Run Stage 4"}
+              </button>
+            </div>
+            {eqError && (
+              <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                {eqError}
+              </div>
+            )}
+          </div>
+
+          {eqResult && (
+            <div className="mt-4 space-y-4">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <Stat label="Ideas" value={eqResult.details.length} />
+                <Stat label="Rounds" value={eqResult.rounds} />
+                <Stat label="Duration" value={`${eqResult.duration_s.toFixed(2)}s`} />
+                <Stat
+                  label="Cost (USD)"
+                  value={`$${eqResult.total_cost_usd.toFixed(4)}`}
+                />
+              </div>
+
+              {eqResult.details.map((d) => {
+                const maxAbsSenti = Math.max(
+                  0.5,
+                  ...d.summaries.map((s) =>
+                    Math.max(Math.abs(s.min_sentiment), Math.abs(s.max_sentiment)),
+                  ),
+                );
+                const verdictColor = d.verdict.includes("polaris")
+                  ? "bg-amber-100 text-amber-900 ring-amber-300"
+                  : d.verdict.includes("fades") || d.verdict.includes("flat")
+                  ? "bg-zinc-100 text-zinc-700 ring-zinc-300"
+                  : d.verdict.includes("stable") || d.verdict.includes("acceptance")
+                  ? "bg-emerald-100 text-emerald-900 ring-emerald-300"
+                  : "bg-sky-100 text-sky-900 ring-sky-300";
+                return (
+                  <div
+                    key={d.idea.id}
+                    className="rounded-lg border border-zinc-200 bg-white p-4"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="font-mono text-xs text-zinc-500">{d.idea.id}</div>
+                        <div className="text-sm text-zinc-800">{d.idea.text}</div>
+                        <div className="mt-1 text-xs text-zinc-500">
+                          network: {d.network.nodes} nodes · {d.network.edges} edges · mean deg{" "}
+                          {d.network.mean_degree} · {d.network.components} component
+                          {d.network.components === 1 ? "" : "s"}
+                        </div>
+                      </div>
+                      <span
+                        className={`rounded-full px-3 py-1 text-xs font-medium ring-1 ${verdictColor}`}
+                      >
+                        {d.verdict}
+                      </span>
+                    </div>
+
+                    {/* Trajectory bars per round */}
+                    <div className="mt-3 grid gap-2">
+                      <div className="grid grid-cols-[3rem_1fr_5rem_5rem] items-center gap-2 text-xs uppercase tracking-wide text-zinc-500">
+                        <span>round</span>
+                        <span>sentiment range (min · mean · max)</span>
+                        <span className="text-right">std</span>
+                        <span className="text-right">action</span>
+                      </div>
+                      {d.summaries.map((s) => {
+                        const minPct = ((s.min_sentiment + maxAbsSenti) / (2 * maxAbsSenti)) * 100;
+                        const maxPct = ((s.max_sentiment + maxAbsSenti) / (2 * maxAbsSenti)) * 100;
+                        const meanPct = ((s.mean_sentiment + maxAbsSenti) / (2 * maxAbsSenti)) * 100;
+                        return (
+                          <div
+                            key={s.round}
+                            className="grid grid-cols-[3rem_1fr_5rem_5rem] items-center gap-2 text-xs"
+                          >
+                            <span className="font-mono text-zinc-500">r{s.round}</span>
+                            <div className="relative h-4 rounded bg-zinc-100">
+                              <div className="absolute inset-y-0 left-1/2 w-px bg-zinc-300" />
+                              <div
+                                className="absolute inset-y-1 rounded bg-emerald-200"
+                                style={{
+                                  left: `${minPct}%`,
+                                  width: `${Math.max(0, maxPct - minPct)}%`,
+                                }}
+                              />
+                              <div
+                                className="absolute top-0 bottom-0 w-1 rounded bg-emerald-700"
+                                style={{ left: `calc(${meanPct}% - 2px)` }}
+                                title={`mean ${s.mean_sentiment.toFixed(2)}`}
+                              />
+                              <span className="absolute inset-0 flex items-center justify-between px-1 font-mono text-[10px] text-zinc-700">
+                                <span>{s.min_sentiment.toFixed(2)}</span>
+                                <span className="font-semibold">{s.mean_sentiment.toFixed(2)}</span>
+                                <span>{s.max_sentiment.toFixed(2)}</span>
+                              </span>
+                            </div>
+                            <span className="text-right tabular-nums text-zinc-600">
+                              {s.std_sentiment.toFixed(2)}
+                            </span>
+                            <span className="text-right tabular-nums text-zinc-600">
+                              {s.mean_action_likelihood.toFixed(2)}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Amplifiers / killers + nationality drift */}
+                    <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <div className="mb-1 text-xs uppercase tracking-wide text-zinc-500">
+                          influence
+                        </div>
+                        <div className="flex flex-wrap gap-2 text-xs">
+                          <span className="rounded bg-emerald-50 px-2 py-1 text-emerald-800 ring-1 ring-emerald-200">
+                            amplifiers {d.amplifiers}
+                          </span>
+                          <span className="rounded bg-red-50 px-2 py-1 text-red-800 ring-1 ring-red-200">
+                            killers {d.killers}
+                          </span>
+                          <span className="rounded bg-emerald-50 px-2 py-1 text-emerald-800 ring-1 ring-emerald-200">
+                            flips → +{d.flips_to_positive}
+                          </span>
+                          <span className="rounded bg-red-50 px-2 py-1 text-red-800 ring-1 ring-red-200">
+                            flips → −{d.flips_to_negative}
+                          </span>
+                        </div>
+                      </div>
+                      <div>
+                        <div className="mb-1 text-xs uppercase tracking-wide text-zinc-500">
+                          Δ sentiment by nationality (round 4 − round 1)
+                        </div>
+                        <div className="flex flex-wrap gap-1 text-xs">
+                          {Object.entries(d.nationality_delta_mean)
+                            .sort(([, a], [, b]) => b - a)
+                            .map(([nat, delta]) => (
+                              <span
+                                key={nat}
+                                className={`rounded px-1.5 py-0.5 ring-1 ${
+                                  delta > 0.05
+                                    ? "bg-emerald-50 text-emerald-900 ring-emerald-200"
+                                    : delta < -0.05
+                                    ? "bg-red-50 text-red-900 ring-red-200"
+                                    : "bg-zinc-50 text-zinc-700 ring-zinc-200"
+                                }`}
+                              >
+                                {nat}{" "}
+                                <span className="font-mono">
+                                  {delta > 0 ? "+" : ""}
+                                  {delta.toFixed(2)}
+                                </span>
+                              </span>
+                            ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </section>
