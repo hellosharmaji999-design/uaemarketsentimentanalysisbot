@@ -59,6 +59,32 @@ const PRESET_IDEAS = [
   "Free annual health check-up at any clinic when you renew with us.",
 ];
 
+const DEFAULT_STAKE_IDEAS = [
+  "Insurance Co. pays your first month's premium free when you switch your motor policy and we'll send the renewal reminder in your preferred language.",
+  "Share your pet on Instagram with #InsuredAndLoved to win a Mercedes.",
+  "Read three real-customer claim stories from Sharjah families on our site, then chat with a broker on WhatsApp in Arabic or English.",
+  "Get 100 AED supermarket credit when you renew your home contents policy this month.",
+  "Insurance Co. has a brand new logo and updated website.",
+];
+
+const STAKE_TYPES = ["attention", "money", "social", "action"] as const;
+type StakeType = (typeof STAKE_TYPES)[number];
+
+type Stage3Response = {
+  run_id: string;
+  n_sampled: number;
+  n_money_voters: number;
+  n_social_voters: number;
+  duration_s: number;
+  total_cost_usd: number;
+  use_real_llm: boolean;
+  ideas: { id: string; text: string }[];
+  rankings: Record<string, Record<StakeType, number>>;
+  by_nationality: Record<string, Record<StakeType, Record<string, number>>>;
+  by_archetype: Record<string, Record<StakeType, Record<string, number>>>;
+  by_income: Record<string, Record<StakeType, Record<string, number>>>;
+};
+
 function Stat({ label, value }: { label: string; value: string | number }) {
   return (
     <div className="rounded-lg border border-zinc-200 bg-white px-4 py-3">
@@ -103,6 +129,16 @@ export default function Home() {
   const [result, setResult] = useState<Stage2Response | null>(null);
   const [recent, setRecent] = useState<RunListItem[]>([]);
 
+  const [stakeIdeas, setStakeIdeas] = useState<string[]>(DEFAULT_STAKE_IDEAS);
+  const [stakeSampleSize, setStakeSampleSize] = useState(100);
+  const [stakeRunning, setStakeRunning] = useState(false);
+  const [stakeError, setStakeError] = useState<string | null>(null);
+  const [stakeResult, setStakeResult] = useState<Stage3Response | null>(null);
+  const [stakeSegmentView, setStakeSegmentView] = useState<
+    "by_nationality" | "by_archetype" | "by_income"
+  >("by_nationality");
+  const [stakeStakeView, setStakeStakeView] = useState<StakeType>("attention");
+
   async function loadSummary() {
     try {
       const r = await fetch(`${API}/api/agents/summary`);
@@ -128,6 +164,35 @@ export default function Home() {
     loadSummary();
     loadRecent();
   }, []);
+
+  async function runStage3() {
+    setStakeRunning(true);
+    setStakeError(null);
+    setStakeResult(null);
+    try {
+      const r = await fetch(`${API}/api/runs/stage3`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ideas: stakeIdeas
+            .map((t, i) => ({ id: `idea_${String.fromCharCode(97 + i)}`, text: t.trim() }))
+            .filter((x) => x.text.length >= 4),
+          sample_size: stakeSampleSize,
+        }),
+      });
+      if (!r.ok) {
+        const text = await r.text();
+        throw new Error(`HTTP ${r.status}: ${text}`);
+      }
+      const data: Stage3Response = await r.json();
+      setStakeResult(data);
+      loadRecent();
+    } catch (e) {
+      setStakeError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStakeRunning(false);
+    }
+  }
 
   async function runStage2() {
     setRunning(true);
@@ -347,6 +412,247 @@ export default function Home() {
             </div>
           </section>
         )}
+
+        {/* Stage 3 — Stakes */}
+        <section>
+          <h2 className="mb-3 text-lg font-semibold">
+            Stakes test (Stage 3) — forced preference revelation
+          </h2>
+          <div className="rounded-lg border border-zinc-200 bg-white p-5">
+            <p className="mb-3 text-sm text-zinc-600">
+              Each sampled agent sees the full list and is forced to pick: ONE that catches the
+              eye, ONE worth 50 AED of attention, TWO they&apos;d share with a friend, ONE
+              they&apos;d click right now.
+            </p>
+            <div className="space-y-2">
+              {stakeIdeas.map((idea, i) => (
+                <div key={i} className="flex items-start gap-2">
+                  <span className="mt-2 w-16 shrink-0 font-mono text-xs text-zinc-500">
+                    idea_{String.fromCharCode(97 + i)}
+                  </span>
+                  <textarea
+                    value={idea}
+                    rows={2}
+                    onChange={(e) => {
+                      const next = [...stakeIdeas];
+                      next[i] = e.target.value;
+                      setStakeIdeas(next);
+                    }}
+                    className="w-full rounded-md border border-zinc-300 p-2 text-sm shadow-sm focus:border-zinc-900 focus:outline-none"
+                  />
+                  <button
+                    onClick={() => setStakeIdeas(stakeIdeas.filter((_, j) => j !== i))}
+                    disabled={stakeIdeas.length <= 1}
+                    className="mt-1 rounded px-2 py-1 text-xs text-zinc-500 hover:text-red-600 disabled:opacity-40"
+                  >
+                    remove
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <button
+                onClick={() => stakeIdeas.length < 7 && setStakeIdeas([...stakeIdeas, ""])}
+                disabled={stakeIdeas.length >= 7}
+                className="rounded border border-zinc-300 px-3 py-1 text-xs text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
+              >
+                + add idea ({stakeIdeas.length}/7)
+              </button>
+              <button
+                onClick={() => setStakeIdeas(DEFAULT_STAKE_IDEAS)}
+                className="rounded border border-zinc-300 px-3 py-1 text-xs text-zinc-700 hover:bg-zinc-50"
+              >
+                reset to defaults
+              </button>
+              <label className="ml-auto text-xs text-zinc-600">
+                sample size:{" "}
+                <input
+                  type="number"
+                  min={10}
+                  max={200}
+                  value={stakeSampleSize}
+                  onChange={(e) => setStakeSampleSize(Number(e.target.value) || 100)}
+                  className="ml-1 w-20 rounded border border-zinc-300 px-2 py-1 text-xs"
+                />
+              </label>
+              <button
+                onClick={runStage3}
+                disabled={stakeRunning || stakeIdeas.every((i) => i.trim().length < 4)}
+                className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-zinc-800 disabled:cursor-not-allowed disabled:bg-zinc-400"
+              >
+                {stakeRunning ? `Running ${stakeSampleSize} agents…` : "Run Stage 3"}
+              </button>
+            </div>
+            {stakeError && (
+              <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                {stakeError}
+              </div>
+            )}
+          </div>
+
+          {stakeResult && (
+            <div className="mt-4 space-y-4">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <Stat label="Sampled" value={stakeResult.n_sampled} />
+                <Stat
+                  label="Money voters"
+                  value={`${stakeResult.n_money_voters} / ${stakeResult.n_sampled}`}
+                />
+                <Stat label="Duration" value={`${stakeResult.duration_s.toFixed(2)}s`} />
+                <Stat
+                  label="Cost (USD)"
+                  value={`$${stakeResult.total_cost_usd.toFixed(4)}`}
+                />
+              </div>
+
+              {/* Overall ranking matrix */}
+              <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white">
+                <h3 className="border-b border-zinc-100 px-4 py-3 text-sm font-semibold uppercase tracking-wide text-zinc-700">
+                  Overall share-of-pick
+                </h3>
+                <table className="w-full text-sm">
+                  <thead className="bg-zinc-50 text-xs uppercase tracking-wide text-zinc-500">
+                    <tr>
+                      <th className="px-4 py-2 text-left">Idea</th>
+                      <th className="px-4 py-2 text-left">Text</th>
+                      {STAKE_TYPES.map((s) => (
+                        <th key={s} className="px-4 py-2 text-right">
+                          {s}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100">
+                    {stakeResult.ideas.map((idea) => {
+                      const r = stakeResult.rankings[idea.id] ?? {};
+                      return (
+                        <tr key={idea.id}>
+                          <td className="px-4 py-2 font-mono text-xs text-zinc-500">
+                            {idea.id}
+                          </td>
+                          <td className="px-4 py-2 max-w-md text-zinc-800">
+                            <span className="line-clamp-2">{idea.text}</span>
+                          </td>
+                          {STAKE_TYPES.map((s) => {
+                            const v = (r as Record<StakeType, number>)[s] ?? 0;
+                            const pct = Math.round(v * 100);
+                            return (
+                              <td
+                                key={s}
+                                className="px-4 py-2 text-right tabular-nums text-zinc-800"
+                              >
+                                <div className="flex items-center justify-end gap-2">
+                                  <div className="relative h-1.5 w-20 overflow-hidden rounded-full bg-zinc-100">
+                                    <div
+                                      className="absolute inset-y-0 left-0 rounded-full bg-emerald-500"
+                                      style={{ width: `${pct}%` }}
+                                    />
+                                  </div>
+                                  <span className="w-12 text-right text-xs">
+                                    {v.toFixed(2)}
+                                  </span>
+                                </div>
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Segment heatmap */}
+              <div className="rounded-lg border border-zinc-200 bg-white p-4">
+                <div className="mb-3 flex flex-wrap items-center gap-3">
+                  <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-700">
+                    Per-segment heatmap
+                  </h3>
+                  <div className="ml-auto flex gap-1 text-xs">
+                    {(
+                      [
+                        ["by_nationality", "nationality"],
+                        ["by_archetype", "archetype"],
+                        ["by_income", "income"],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        onClick={() => setStakeSegmentView(key)}
+                        className={`rounded px-2 py-1 ${
+                          stakeSegmentView === key
+                            ? "bg-zinc-900 text-white"
+                            : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex gap-1 text-xs">
+                    {STAKE_TYPES.map((s) => (
+                      <button
+                        key={s}
+                        onClick={() => setStakeStakeView(s)}
+                        className={`rounded px-2 py-1 ${
+                          stakeStakeView === s
+                            ? "bg-emerald-600 text-white"
+                            : "bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                        }`}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <table className="w-full text-xs">
+                  <thead className="bg-zinc-50 text-zinc-500">
+                    <tr>
+                      <th className="px-2 py-1 text-left">segment</th>
+                      {stakeResult.ideas.map((idea) => (
+                        <th key={idea.id} className="px-2 py-1 text-right">
+                          {idea.id}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.entries(stakeResult[stakeSegmentView])
+                      .sort(([a], [b]) => a.localeCompare(b))
+                      .map(([seg, stakeMap]) => {
+                        const row = stakeMap[stakeStakeView] ?? {};
+                        return (
+                          <tr key={seg} className="border-t border-zinc-100">
+                            <td className="px-2 py-1 font-medium text-zinc-700">{seg}</td>
+                            {stakeResult.ideas.map((idea) => {
+                              const v = row[idea.id] ?? 0;
+                              const pct = Math.round(v * 100);
+                              const intensity = Math.min(95, 30 + pct * 0.7);
+                              return (
+                                <td
+                                  key={idea.id}
+                                  className="px-2 py-1 text-right tabular-nums"
+                                  style={{
+                                    backgroundColor:
+                                      v > 0
+                                        ? `hsl(150 ${intensity}% ${100 - pct * 0.4}%)`
+                                        : undefined,
+                                    color: v > 0.4 ? "white" : "rgb(63 63 70)",
+                                  }}
+                                >
+                                  {v > 0 ? v.toFixed(2) : "·"}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </section>
 
         {/* Recent runs */}
         {recent.length > 0 && (

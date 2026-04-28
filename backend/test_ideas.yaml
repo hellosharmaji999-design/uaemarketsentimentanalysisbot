@@ -1,0 +1,15 @@
+# 5 hand-written ideas for Stage 3 testing.
+# Mix of clearly-strong, mediocre, and clearly-weak so the system has to tell
+# them apart.
+
+ideas:
+  - id: idea_a
+    text: "Insurance Co. pays your first month's premium free when you switch your motor policy and we'll send the renewal reminder in your preferred language."
+  - id: idea_b
+    text: "Share your pet on Instagram with #InsuredAndLoved to win a Mercedes."
+  - id: idea_c
+    text: "Read three real-customer claim stories from Sharjah families on our site, then chat with a broker on WhatsApp in Arabic or English."
+  - id: idea_d
+    text: "Get 100 AED supermarket credit when you renew your home contents policy this month."
+  - id: idea_e
+    text: "Insurance Co. has a brand new logo and updated website."

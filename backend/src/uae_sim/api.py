@@ -26,6 +26,7 @@ from .knowledge import load_knowledge
 from .knowledge.world_state import fetch_world_state
 from .models import Agent, Brief, LanguageProfile, RunMode, RunStatus
 from .pipeline.stage2_adversarial import run_adversarial
+from .pipeline.stage3_stakes import STAKE_TYPES, run_stakes
 
 
 app = FastAPI(title="UAE Insurance Marketing Simulator", version="0.1.0")
@@ -254,6 +255,133 @@ async def post_stage2(req: Stage2Request) -> Stage2Response:
         total_cost_usd=total_cost,
         use_real_llm=settings.use_real_llm,
         details=[CriticDetail(**d) for d in details],
+    )
+
+
+class IdeaIn(BaseModel):
+    id: str | None = None
+    text: str = Field(..., min_length=4, max_length=500)
+
+
+class Stage3Request(BaseModel):
+    ideas: list[IdeaIn] = Field(..., min_length=1, max_length=7)
+    sample_size: int = Field(100, ge=10, le=200)
+    seed: int | None = None
+
+
+class Stage3Response(BaseModel):
+    run_id: str
+    n_sampled: int
+    n_money_voters: int
+    n_social_voters: int
+    duration_s: float
+    total_cost_usd: float
+    use_real_llm: bool
+    ideas: list[dict]
+    rankings: dict[str, dict[str, float]]
+    by_nationality: dict[str, dict[str, dict[str, float]]]
+    by_archetype: dict[str, dict[str, dict[str, float]]]
+    by_income: dict[str, dict[str, dict[str, float]]]
+
+
+@app.post("/api/runs/stage3", response_model=Stage3Response)
+async def post_stage3(req: Stage3Request) -> Stage3Response:
+    agents = await _load_all_agents()
+    if not agents:
+        raise HTTPException(
+            status_code=400,
+            detail="No agents in DB. Run: uv run python -m uae_sim.agents.seed_db --n 200",
+        )
+
+    ideas_payload = [
+        {"id": idea.id or f"idea_{i + 1}", "text": idea.text} for i, idea in enumerate(req.ideas)
+    ]
+    brief = Brief(
+        mode=RunMode.generate,
+        goal_text=f"Stage 3 stakes test against {len(ideas_payload)} ideas",
+    )
+    run_id = uuid4().hex
+    now = datetime.now(timezone.utc).isoformat()
+    async with get_connection() as db:
+        await db.execute(
+            "INSERT INTO runs (id, brief_json, status, validation_status, created_at, total_cost_usd) "
+            "VALUES (?, ?, ?, ?, ?, 0.0)",
+            (run_id, brief.model_dump_json(), RunStatus.running.value, "unverified", now),
+        )
+        await db.commit()
+
+    kb = load_knowledge()
+    world_state = await fetch_world_state(brief)
+
+    async def _log(stage: str, event_type: str, payload: dict) -> None:
+        ts = datetime.now(timezone.utc).isoformat()
+        async with get_connection() as db:
+            await db.execute(
+                "INSERT INTO run_events (run_id, stage, event_type, payload_json, ts) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (run_id, stage, event_type, json.dumps(payload, ensure_ascii=False), ts),
+            )
+            await db.commit()
+
+    await _log(
+        "stage3_stakes",
+        "stage_started",
+        {"n_ideas": len(ideas_payload), "sample_size": req.sample_size},
+    )
+
+    t0 = datetime.now(timezone.utc)
+    try:
+        result, detail, total_cost = await run_stakes(
+            ideas=ideas_payload,
+            kb=kb,
+            agents=agents,
+            world_state=world_state,
+            sample_size=req.sample_size,
+            seed=req.seed,
+        )
+    except Exception as exc:  # noqa: BLE001
+        await _log("stage3_stakes", "stage_failed", {"error": f"{type(exc).__name__}: {exc}"})
+        async with get_connection() as db:
+            await db.execute(
+                "UPDATE runs SET status = ?, completed_at = ? WHERE id = ?",
+                (RunStatus.failed.value, datetime.now(timezone.utc).isoformat(), run_id),
+            )
+            await db.commit()
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    dt = (datetime.now(timezone.utc) - t0).total_seconds()
+    await _log(
+        "stage3_stakes",
+        "stage_complete",
+        {
+            "rankings": result.idea_rankings,
+            "n_sampled": detail["n_sampled"],
+            "n_money_voters": detail["n_money_voters"],
+            "n_social_voters": detail["n_social_voters"],
+            "duration_s": dt,
+            "total_cost_usd": total_cost,
+        },
+    )
+    async with get_connection() as db:
+        await db.execute(
+            "UPDATE runs SET status = ?, completed_at = ?, total_cost_usd = ? WHERE id = ?",
+            (RunStatus.complete.value, datetime.now(timezone.utc).isoformat(), total_cost, run_id),
+        )
+        await db.commit()
+
+    return Stage3Response(
+        run_id=run_id,
+        n_sampled=detail["n_sampled"],
+        n_money_voters=detail["n_money_voters"],
+        n_social_voters=detail["n_social_voters"],
+        duration_s=dt,
+        total_cost_usd=total_cost,
+        use_real_llm=settings.use_real_llm,
+        ideas=detail["ideas"],
+        rankings=result.idea_rankings,
+        by_nationality=detail["by_nationality"],
+        by_archetype=detail["by_archetype"],
+        by_income=detail["by_income"],
     )
 
 

@@ -21,6 +21,7 @@ import hashlib
 import json
 import logging
 import random
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -103,6 +104,8 @@ class _MockLLM:
             return self._reaction(user_text, rng)
         if "CRITIC TASK" in user_text:
             return self._critic(user_text, rng)
+        if "STAKES TASK" in user_text:
+            return self._stakes(user_text, rng)
         return self._generic(user_text, rng)
 
     @staticmethod
@@ -428,6 +431,161 @@ class _MockLLM:
             "cultural_flags": flags,
         }
         return json.dumps(payload, ensure_ascii=False)
+
+    def _stakes(self, user_text: str, rng: random.Random) -> str:
+        nationality = self._extract("nationality cluster", user_text) or "other"
+        income = self._extract("income tier", user_text) or "aed_5_15k"
+        archetype = self._extract("insurance archetype", user_text) or "mandatory_motor"
+
+        # Pull idea list (lines starting with "- idea_..." in the IDEAS block).
+        ideas: list[tuple[str, str]] = []
+        if "IDEAS" in user_text:
+            block = user_text.split("IDEAS", 1)[1].split("STAKES TASK", 1)[0]
+            for line in block.splitlines():
+                m = re.match(r"\s*-\s*(idea_\S+)\s*::\s*(.+)", line)
+                if m:
+                    ideas.append((m.group(1), m.group(2).strip()))
+        if not ideas:
+            return json.dumps(
+                {"attention_pick": None, "money_pick": None, "social_picks": [], "action_pick": None}
+            )
+
+        def cues(text: str) -> dict:
+            t = text.lower()
+            return {
+                "public_share": any(k in t for k in ["instagram", "tiktok", "post", "share", "hashtag", "#"]),
+                "video": "video" in t or "tiktok" in t,
+                "prize": any(k in t for k in ["win", "prize", "mercedes", "iphone", "giveaway"]),
+                "luxury_prize": "mercedes" in t or "iphone 15 pro" in t,
+                "cash": any(k in t for k in ["aed credit", "cashback", "credit ", " aed when", "dirham", "100 aed", "200 aed", "50 aed"]),
+                "discount": any(k in t for k in ["%", "discount", "reduced", "cheaper", "lower price"]),
+                "free_value": any(k in t for k in ["free", "complimentary", "no charge"]),
+                "claim_story": any(k in t for k in ["claim", "paid out", "real customer", "story"]),
+                "broker": "broker" in t or "advisor" in t,
+                "language_arabic": "arabic" in t,
+                "english_only": "english" in t and "arabic" not in t,
+            }
+
+        def score_for(stake: str, idea_text: str) -> float:
+            c = cues(idea_text)
+            s = rng.uniform(0.0, 0.25)  # baseline jitter so ties are rare
+
+            if stake == "attention":
+                if c["luxury_prize"]:
+                    s += 1.0
+                if c["public_share"]:
+                    s += 0.6
+                if c["video"]:
+                    s += 0.3
+                if c["free_value"]:
+                    s += 0.4
+                if c["prize"]:
+                    s += 0.5
+                # Emiratis less attracted to public-sharing hooks for attention
+                if c["public_share"] and nationality == "emirati":
+                    s -= 0.5
+                if c["public_share"] and nationality == "arab_expat":
+                    s -= 0.3
+                if c["public_share"] and nationality == "filipino_se_asian":
+                    s += 0.4
+                # Working-class Arabic-language affinity
+                if c["language_arabic"] and nationality in ("emirati", "arab_expat", "south_asian_working_class"):
+                    s += 0.3
+
+            elif stake == "money":
+                # money = "would I pay 50 AED of attention to engage"
+                if c["cash"] and income in ("under_5k", "aed_5_15k"):
+                    s += 1.0
+                elif c["cash"]:
+                    s += 0.3
+                if c["discount"] and archetype in ("mandatory_motor", "mandatory_health"):
+                    s += 0.7
+                if c["free_value"]:
+                    s += 0.6
+                if c["claim_story"] and archetype in ("life_savings", "specialty"):
+                    s += 0.6
+                if c["broker"] and archetype == "specialty":
+                    s += 0.5
+                if c["luxury_prize"] and income in ("aed_40_80k", "aed_80k_plus"):
+                    s -= 0.4
+                if c["public_share"] and nationality == "emirati":
+                    s -= 0.5
+
+            elif stake == "social":
+                if c["luxury_prize"]:
+                    s += 0.8
+                if c["public_share"] and nationality == "filipino_se_asian":
+                    s += 0.7
+                if c["public_share"] and nationality in ("emirati", "arab_expat"):
+                    s -= 0.6
+                if c["cash"] and income in ("under_5k", "aed_5_15k"):
+                    s += 0.6
+                if c["free_value"]:
+                    s += 0.5
+                if c["claim_story"]:
+                    s += 0.4
+
+            elif stake == "action":
+                if c["cash"] and income in ("under_5k", "aed_5_15k"):
+                    s += 1.0
+                if c["discount"] and archetype in ("mandatory_motor", "mandatory_health"):
+                    s += 0.9
+                if c["free_value"]:
+                    s += 0.7
+                if c["claim_story"] and archetype in ("life_savings", "specialty"):
+                    s += 0.6
+                if c["broker"] and archetype == "specialty":
+                    s += 0.5
+                if c["public_share"] and nationality == "emirati":
+                    s -= 0.4
+                if c["luxury_prize"] and income in ("aed_40_80k", "aed_80k_plus"):
+                    s -= 0.3
+
+            return s
+
+        # Compute per-stake winners.
+        ids_only = [i[0] for i in ideas]
+
+        def best(stake: str) -> str:
+            scored = [(score_for(stake, text), idea_id) for idea_id, text in ideas]
+            scored.sort(reverse=True)
+            return scored[0][1]
+
+        attention = best("attention")
+        action = best("action")
+
+        # Money: allow None if all scores below 0.6 (i.e. nothing crosses paying threshold)
+        money_scored = [(score_for("money", text), idea_id) for idea_id, text in ideas]
+        money_scored.sort(reverse=True)
+        money_pick: str | None = money_scored[0][1] if money_scored[0][0] >= 0.6 else None
+        # Random subset of agents will say "no" to money entirely (15%) to avoid 100% participation
+        if rng.random() < 0.15:
+            money_pick = None
+
+        # Social: top 2 distinct
+        social_scored = [(score_for("social", text), idea_id) for idea_id, text in ideas]
+        social_scored.sort(reverse=True)
+        social_picks: list[str] = []
+        for _, sid in social_scored:
+            if sid not in social_picks:
+                social_picks.append(sid)
+            if len(social_picks) == 2:
+                break
+        if len(social_picks) < 2 and len(ids_only) >= 2:
+            for sid in ids_only:
+                if sid not in social_picks:
+                    social_picks.append(sid)
+                if len(social_picks) == 2:
+                    break
+
+        return json.dumps(
+            {
+                "attention_pick": attention,
+                "money_pick": money_pick,
+                "social_picks": social_picks,
+                "action_pick": action,
+            }
+        )
 
     def _generic(self, user_text: str, rng: random.Random) -> str:
         return json.dumps(
