@@ -232,6 +232,8 @@ export default function Home() {
   const [fullError, setFullError] = useState<string | null>(null);
   const [fullResult, setFullResult] = useState<FullResponse | null>(null);
   const [showRawMarkdown, setShowRawMarkdown] = useState(false);
+  const [fullProgress, setFullProgress] = useState<string[]>([]);
+  const [fullStageCosts, setFullStageCosts] = useState<Record<string, number>>({});
 
   async function loadSummary() {
     try {
@@ -263,6 +265,8 @@ export default function Home() {
     setFullRunning(true);
     setFullError(null);
     setFullResult(null);
+    setFullProgress([]);
+    setFullStageCosts({});
     try {
       const body =
         fullMode === "reaction"
@@ -291,9 +295,73 @@ export default function Home() {
         const text = await r.text();
         throw new Error(`HTTP ${r.status}: ${text}`);
       }
-      const data: FullResponse = await r.json();
-      setFullResult(data);
-      loadRecent();
+      const { run_id }: { run_id: string } = await r.json();
+      setFullProgress([`run started · ${run_id.slice(0, 8)}`]);
+
+      await new Promise<void>((resolve, reject) => {
+        const es = new EventSource(`${API}/api/runs/${run_id}/stream`);
+
+        const handle = (label: string, payload: any) => {
+          setFullProgress((prev) => [...prev, label]);
+          if (payload && typeof payload.cost_usd === "number") {
+            setFullStageCosts((prev) => ({
+              ...prev,
+              [payload.idea_id ? `${label} ${payload.idea_id}` : label]:
+                (prev[label] ?? 0) + payload.cost_usd,
+            }));
+          }
+        };
+
+        es.addEventListener("pipeline_started", (ev) => {
+          const data = JSON.parse((ev as MessageEvent).data);
+          handle("pipeline started", data.payload);
+        });
+        es.addEventListener("stage_complete", (ev) => {
+          const data = JSON.parse((ev as MessageEvent).data);
+          const stage = data.stage as string;
+          const p = data.payload || {};
+          let label = `${stage} done`;
+          if (p.idea_id) label += ` (${p.idea_id})`;
+          if (typeof p.cost_usd === "number") label += ` · $${p.cost_usd.toFixed(4)}`;
+          handle(label, p);
+          // Stage 5 complete carries the full report payload — render it.
+          if (stage === "stage5_synthesis") {
+            const result: FullResponse = {
+              run_id,
+              mode: p.mode,
+              duration_s: p.duration_s,
+              total_cost_usd: p.total_cost_usd,
+              use_real_llm: false,
+              ideas: p.ideas || [],
+              generated_pool: p.generated_pool || [],
+              ranked_ideas: p.ranked_ideas || [],
+              segment_heatmap: p.segment_heatmap || {},
+              key_insights: p.key_insights || [],
+              confidence: p.confidence || "",
+              watch_outs: p.watch_outs || [],
+              markdown_report: p.markdown_report || "",
+              markdown_path: p.markdown_path || "",
+              stage_costs: p.stage_costs || {},
+            };
+            setFullResult(result);
+          }
+        });
+        es.addEventListener("pipeline_complete", () => {
+          setFullProgress((prev) => [...prev, "pipeline complete"]);
+          es.close();
+          loadRecent();
+          resolve();
+        });
+        es.addEventListener("pipeline_failed", (ev) => {
+          const data = JSON.parse((ev as MessageEvent).data);
+          es.close();
+          reject(new Error(data.payload?.error || "pipeline failed"));
+        });
+        es.onerror = () => {
+          es.close();
+          reject(new Error("SSE connection failed"));
+        };
+      });
     } catch (e) {
       setFullError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1213,6 +1281,26 @@ export default function Home() {
             {fullError && (
               <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
                 {fullError}
+              </div>
+            )}
+            {(fullRunning || fullProgress.length > 0) && (
+              <div className="mt-3 rounded-md border border-zinc-200 bg-zinc-50 p-3">
+                <div className="mb-1 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-zinc-700">
+                  <span
+                    className={`inline-block h-2 w-2 rounded-full ${
+                      fullRunning ? "animate-pulse bg-emerald-500" : "bg-zinc-400"
+                    }`}
+                  />
+                  live progress (SSE)
+                </div>
+                <ol className="space-y-1 font-mono text-xs text-zinc-700">
+                  {fullProgress.map((line, i) => (
+                    <li key={i} className="flex items-baseline gap-2">
+                      <span className="text-zinc-400">{i + 1}.</span>
+                      <span>{line}</span>
+                    </li>
+                  ))}
+                </ol>
               </div>
             )}
           </div>

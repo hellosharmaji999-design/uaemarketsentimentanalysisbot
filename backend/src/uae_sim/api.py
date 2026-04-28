@@ -1,6 +1,6 @@
-"""Minimal FastAPI surface so the frontend can drive the engine.
+﻿"""Minimal FastAPI surface so the frontend can drive the engine.
 
-This is a thin slice — not the full Step 10 API. It exposes only what the
+This is a thin slice â€” not the full Step 10 API. It exposes only what the
 single-page UI in `frontend/src/app/page.tsx` needs:
 - agent population summary (sanity that the synthetic pool is healthy)
 - POST a campaign idea, run Stage 2 (adversarial gauntlet) end-to-end
@@ -11,7 +11,9 @@ calls happen unless the user flips USE_REAL_LLM in .env.
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 from collections import Counter
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -19,6 +21,7 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from sse_starlette.sse import EventSourceResponse
 
 from .config import settings
 from .db import get_connection, init_db
@@ -571,8 +574,19 @@ class FullRunResponse(BaseModel):
     stage_costs: dict[str, float]
 
 
-@app.post("/api/runs/full", response_model=FullRunResponse)
-async def post_full(req: FullRunRequest) -> FullRunResponse:
+class FullRunStarted(BaseModel):
+    run_id: str
+    status: str
+    mode: str
+
+
+@app.post("/api/runs/full", response_model=FullRunStarted, status_code=202)
+async def post_full(req: FullRunRequest) -> FullRunStarted:
+    """Kick off the full pipeline in the background. Returns immediately
+    with a run_id; the client subscribes to ``/api/runs/{run_id}/stream``
+    for live event progress, or polls ``/api/runs/{run_id}`` for the
+    consolidated state when complete.
+    """
     agents = await _load_all_agents()
     if not agents:
         raise HTTPException(
@@ -603,6 +617,7 @@ async def post_full(req: FullRunRequest) -> FullRunResponse:
             brand_context=req.brand_context,
             target_segments=req.target_segments,
         )
+
     run_id = uuid4().hex
     now = datetime.now(timezone.utc).isoformat()
     async with get_connection() as db:
@@ -613,6 +628,20 @@ async def post_full(req: FullRunRequest) -> FullRunResponse:
         )
         await db.commit()
 
+    asyncio.create_task(_execute_full_run(run_id, req, brief, ideas, agents))
+    return FullRunStarted(run_id=run_id, status="running", mode=req.mode)
+
+
+async def _execute_full_run(
+    run_id: str,
+    req: "FullRunRequest",
+    brief: Brief,
+    ideas: list[dict],
+    agents: list[Agent],
+) -> None:
+    """Background pipeline executor. All progress goes through run_events;
+    the SSE endpoint relays it to the UI as it lands.
+    """
     kb = load_knowledge()
     world_state = await fetch_world_state(brief)
 
@@ -633,7 +662,7 @@ async def post_full(req: FullRunRequest) -> FullRunResponse:
     generated_pool: list[dict] = []
 
     try:
-        # Stage 1 — generate mode only
+        # Stage 1 â€” generate mode only
         if req.mode == "generate":
             _typed, generated_pool, gen_resp = await run_generate(brief, kb, world_state)
             stage_costs["stage1"] = gen_resp.cost_usd
@@ -718,6 +747,7 @@ async def post_full(req: FullRunRequest) -> FullRunResponse:
         stage_costs["stage5"] = syn_resp.cost_usd
 
     except Exception as exc:  # noqa: BLE001
+        logging.exception("full pipeline failed: run_id=%s", run_id)
         await _log("full", "pipeline_failed", {"error": f"{type(exc).__name__}: {exc}"})
         async with get_connection() as db:
             await db.execute(
@@ -725,7 +755,7 @@ async def post_full(req: FullRunRequest) -> FullRunResponse:
                 (RunStatus.failed.value, datetime.now(timezone.utc).isoformat(), run_id),
             )
             await db.commit()
-        raise HTTPException(status_code=500, detail=str(exc))
+        return
 
     md_path = save_report_markdown(run_id, report, settings.data_dir)
     total_cost = sum(stage_costs.values())
@@ -740,8 +770,26 @@ async def post_full(req: FullRunRequest) -> FullRunResponse:
             "key_insights": report.key_insights,
             "confidence": report.confidence,
             "watch_outs": report.watch_outs,
+            "markdown_report": report.markdown_report,
             "markdown_path": str(md_path),
             "cost_usd": stage_costs["stage5"],
+            "stage_costs": stage_costs,
+            "total_cost_usd": total_cost,
+            "duration_s": dt,
+            "ideas": ideas,
+            "generated_pool": generated_pool,
+            "mode": req.mode,
+        },
+    )
+    await _log(
+        "full",
+        "pipeline_complete",
+        {
+            "run_id": run_id,
+            "mode": req.mode,
+            "duration_s": dt,
+            "total_cost_usd": total_cost,
+            "stage_costs": stage_costs,
         },
     )
     async with get_connection() as db:
@@ -750,24 +798,6 @@ async def post_full(req: FullRunRequest) -> FullRunResponse:
             (RunStatus.complete.value, datetime.now(timezone.utc).isoformat(), total_cost, run_id),
         )
         await db.commit()
-
-    return FullRunResponse(
-        run_id=run_id,
-        mode=req.mode,
-        duration_s=dt,
-        total_cost_usd=total_cost,
-        use_real_llm=settings.use_real_llm,
-        ideas=ideas,
-        generated_pool=generated_pool,
-        ranked_ideas=report.ranked_ideas,
-        segment_heatmap=report.segment_heatmap,
-        key_insights=report.key_insights,
-        confidence=report.confidence,
-        watch_outs=report.watch_outs,
-        markdown_report=report.markdown_report,
-        markdown_path=str(md_path),
-        stage_costs=stage_costs,
-    )
 
 
 @app.get("/api/runs", response_model=list[RunListItem])
@@ -831,3 +861,198 @@ async def get_run(run_id: str) -> RunDetail:
         total_cost_usd=row[6],
         events=events,
     )
+
+
+# --- SSE: live progress feed for a run ---------------------------------------
+
+
+_TERMINAL_EVENTS = {("full", "pipeline_complete"), ("full", "pipeline_failed")}
+
+
+@app.get("/api/runs/{run_id}/stream")
+async def stream_run(run_id: str):
+    """SSE event stream for a run.
+
+    Emits one SSE event per row added to ``run_events`` for this run, with
+    the row's event_type as the SSE event name and the payload (plus stage
+    and ts) as JSON in ``data``. Closes when a terminal full-pipeline event
+    lands, or when ``runs.status`` reaches ``complete``/``failed``.
+    """
+
+    # Verify the run exists up-front so 404s don't disguise as empty streams.
+    async with get_connection() as db:
+        async with db.execute("SELECT 1 FROM runs WHERE id = ?", (run_id,)) as cur:
+            if not await cur.fetchone():
+                raise HTTPException(status_code=404, detail="run not found")
+
+    async def event_gen():
+        last_id = 0
+        idle_ticks = 0
+        max_total_seconds = 1800  # 30 min hard ceiling
+        started = datetime.now(timezone.utc)
+
+        while True:
+            async with get_connection() as db:
+                async with db.execute(
+                    "SELECT id, stage, event_type, payload_json, ts FROM run_events "
+                    "WHERE run_id = ? AND id > ? ORDER BY id ASC",
+                    (run_id, last_id),
+                ) as cur:
+                    rows = await cur.fetchall()
+
+            for r in rows:
+                last_id = r[0]
+                idle_ticks = 0
+                payload = json.loads(r[3])
+                yield {
+                    "event": r[2],
+                    "data": json.dumps(
+                        {"stage": r[1], "event_type": r[2], "payload": payload, "ts": r[4]},
+                        ensure_ascii=False,
+                    ),
+                }
+                if (r[1], r[2]) in _TERMINAL_EVENTS:
+                    return
+
+            # Cheap status poll so we can also close on external termination.
+            async with get_connection() as db:
+                async with db.execute(
+                    "SELECT status FROM runs WHERE id = ?", (run_id,)
+                ) as cur:
+                    s = await cur.fetchone()
+            if s and s[0] in ("complete", "failed"):
+                return
+
+            idle_ticks += 1
+            if idle_ticks > 10:
+                # Heartbeat so reverse proxies don't kill the connection.
+                yield {"event": "heartbeat", "data": json.dumps({"ts": datetime.now(timezone.utc).isoformat()})}
+                idle_ticks = 0
+
+            if (datetime.now(timezone.utc) - started).total_seconds() > max_total_seconds:
+                yield {"event": "stream_timeout", "data": json.dumps({"ts": datetime.now(timezone.utc).isoformat()})}
+                return
+
+            await asyncio.sleep(0.4)
+
+    return EventSourceResponse(event_gen())
+
+
+# --- agent inspector ---------------------------------------------------------
+
+
+class AgentDetail(BaseModel):
+    id: str
+    archetype: str
+    nationality: str
+    income_tier: str
+    emirate: str
+    residency: str
+    primary_language: str
+    secondary_languages: list[dict]
+    narrative: str
+    behavioral_notes: str
+    created_at: str
+
+
+class SegmentRow(BaseModel):
+    nationality: str
+    archetype: str
+    count: int
+
+
+@app.get("/api/agents/segments", response_model=list[SegmentRow])
+async def get_segments() -> list[SegmentRow]:
+    """Per-(nationality, archetype) cell agent counts, for the inspector grid."""
+    async with get_connection() as db:
+        async with db.execute(
+            "SELECT nationality, archetype, COUNT(*) FROM agents "
+            "GROUP BY nationality, archetype ORDER BY nationality, archetype"
+        ) as cur:
+            rows = await cur.fetchall()
+    return [SegmentRow(nationality=r[0], archetype=r[1], count=r[2]) for r in rows]
+
+
+class AgentListItem(BaseModel):
+    id: str
+    nationality: str
+    archetype: str
+    emirate: str
+    income_tier: str
+    primary_language: str
+
+
+@app.get("/api/agents", response_model=list[AgentListItem])
+async def list_agents(
+    nationality: str | None = None,
+    archetype: str | None = None,
+    emirate: str | None = None,
+    limit: int = 50,
+) -> list[AgentListItem]:
+    """Filtered agent list for the inspector grid drill-down."""
+    where: list[str] = []
+    params: list = []
+    if nationality:
+        where.append("nationality = ?")
+        params.append(nationality)
+    if archetype:
+        where.append("archetype = ?")
+        params.append(archetype)
+    if emirate:
+        where.append("emirate = ?")
+        params.append(emirate)
+    where_clause = ("WHERE " + " AND ".join(where)) if where else ""
+    sql = (
+        "SELECT id, nationality, archetype, emirate, income_tier, language_profile_json "
+        f"FROM agents {where_clause} ORDER BY id ASC LIMIT ?"
+    )
+    params.append(int(limit))
+    async with get_connection() as db:
+        async with db.execute(sql, params) as cur:
+            rows = await cur.fetchall()
+    out: list[AgentListItem] = []
+    for r in rows:
+        lp = LanguageProfile.model_validate_json(r[5])
+        out.append(
+            AgentListItem(
+                id=r[0],
+                nationality=r[1],
+                archetype=r[2],
+                emirate=r[3],
+                income_tier=r[4],
+                primary_language=lp.primary.value,
+            )
+        )
+    return out
+
+
+@app.get("/api/agents/{agent_id}", response_model=AgentDetail)
+async def get_agent(agent_id: str) -> AgentDetail:
+    async with get_connection() as db:
+        async with db.execute(
+            "SELECT id, archetype, nationality, income_tier, emirate, residency, "
+            "language_profile_json, narrative, behavioral_notes, created_at "
+            "FROM agents WHERE id = ?",
+            (agent_id,),
+        ) as cur:
+            row = await cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="agent not found")
+    lp = LanguageProfile.model_validate_json(row[6])
+    return AgentDetail(
+        id=row[0],
+        archetype=row[1],
+        nationality=row[2],
+        income_tier=row[3],
+        emirate=row[4],
+        residency=row[5],
+        primary_language=lp.primary.value,
+        secondary_languages=[
+            {"language": s.language.value, "proficiency": s.proficiency.value}
+            for s in lp.secondaries
+        ],
+        narrative=row[7] or "",
+        behavioral_notes=row[8] or "",
+        created_at=row[9],
+    )
+
