@@ -99,6 +99,8 @@ class _MockLLM:
 
         if "STRUCTURED PROFILE" in user_text and "first-person persona" in user_text:
             return self._persona(user_text, rng)
+        if "REACTION TASK" in user_text:
+            return self._reaction(user_text, rng)
         return self._generic(user_text, rng)
 
     @staticmethod
@@ -170,6 +172,137 @@ class _MockLLM:
             f"[mock-persona seed={hashlib.md5(user_text.encode()).hexdigest()[:8]}]"
         )
         return body
+
+    def _reaction(self, user_text: str, rng: random.Random) -> str:
+        nationality = self._extract("nationality cluster", user_text) or "other"
+        emirate = self._extract("emirate", user_text) or "dubai"
+        income = self._extract("income tier", user_text) or "aed_5_15k"
+        archetype = self._extract("insurance archetype", user_text) or "mandatory_motor"
+
+        # Pull stimulus block out
+        stim = ""
+        if "STIMULUS" in user_text:
+            after = user_text.split("STIMULUS", 1)[1]
+            stim = after.split("REACTION TASK", 1)[0].strip()
+        stim_l = stim.lower()
+
+        # Heuristic cues in the stimulus
+        public_share = any(k in stim_l for k in ["instagram", "tiktok", "post", "share a photo", "video review", "hashtag", "#"])
+        prize = any(k in stim_l for k in ["win", "prize", "mercedes", "iphone", "giveaway"])
+        price_cut = any(k in stim_l for k in ["reduced", "discount", "cheaper", "% off", "lower price", "5%"])
+        cash_offer = any(k in stim_l for k in ["aed credit", "cashback", "credit for", "100 aed", "200 aed"])
+
+        # Base sentiment by archetype temperament
+        base = {
+            "mandatory_motor": 0.05,
+            "mandatory_health": 0.0,
+            "self_paid_health": 0.1,
+            "life_savings": -0.05,
+            "home_contents": 0.0,
+            "specialty": 0.1,
+        }.get(archetype, 0.0)
+
+        sentiment = base
+        action = 0.15
+
+        # Public-sharing comfort by nationality
+        share_comfort = {
+            "emirati": -0.45,
+            "arab_expat": -0.15,
+            "south_asian_professional": 0.05,
+            "south_asian_working_class": -0.1,
+            "filipino_se_asian": 0.35,
+            "western_expat": -0.05,
+            "other": 0.0,
+        }.get(nationality, 0.0)
+
+        if public_share:
+            sentiment += share_comfort
+            action += max(0.0, share_comfort) * 0.6
+        if prize:
+            # Mercedes is a yawn for high-income, real for low-income
+            if income in ("under_5k", "aed_5_15k"):
+                sentiment += 0.2
+                action += 0.2
+            elif income in ("aed_40_80k", "aed_80k_plus"):
+                sentiment -= 0.15
+                action -= 0.05
+        if cash_offer:
+            if income in ("under_5k", "aed_5_15k"):
+                sentiment += 0.3
+                action += 0.35
+            else:
+                sentiment += 0.05
+                action += 0.05
+        if price_cut:
+            sentiment += 0.15
+            action += 0.1 if archetype in ("mandatory_motor", "mandatory_health") else 0.03
+
+        # Add jitter so two similar agents are not identical
+        sentiment += rng.uniform(-0.25, 0.25)
+        action += rng.uniform(-0.1, 0.15)
+
+        sentiment = max(-1.0, min(1.0, round(sentiment, 2)))
+        action = max(0.0, min(1.0, round(action, 2)))
+
+        # Tags
+        tags: list[str] = []
+        if public_share and share_comfort < -0.1:
+            tags.append("public-sharing-uncomfortable")
+        if public_share and share_comfort > 0.2:
+            tags.append("social-engaged")
+        if prize and income in ("under_5k", "aed_5_15k"):
+            tags.append("aspirational-prize-pull")
+        if prize and income in ("aed_40_80k", "aed_80k_plus"):
+            tags.append("luxury-prize-indifferent")
+        if cash_offer and income in ("under_5k", "aed_5_15k"):
+            tags.append("cash-incentive-strong")
+        if price_cut:
+            tags.append("price-sensitive")
+        if archetype == "specialty":
+            tags.append("niche-cover-mindset")
+        if archetype == "life_savings":
+            tags.append("long-horizon-skeptic")
+        if not tags:
+            tags = ["neutral-passerby", "renewal-cycle-only"]
+        tags = tags[:3]
+
+        # Reaction text fragments
+        nat_voice = {
+            "emirati": "Honestly, I don't post about my private life like that.",
+            "arab_expat": "I'd talk to family before doing anything public.",
+            "south_asian_professional": "I'd weigh it against the renewal I already have.",
+            "south_asian_working_class": "Every dirham counts; I'd ask my friends in the labour camp first.",
+            "filipino_se_asian": "I share with my friends online a lot, so this is my kind of thing.",
+            "western_expat": "I'd Google the company before I clicked anything.",
+            "other": "I'd probably scroll past the first time and only look if a friend mentioned it.",
+        }.get(nationality, "")
+
+        emirate_grain = {
+            "dubai": "On the way home from work I see ten of these ads a week.",
+            "abu_dhabi": "Most of my decisions get made over coffee with family, not on social media.",
+            "sharjah": "By the time I get home from the bridge traffic, the last thing I want is another offer.",
+            "northern_emirates": "Out here we don't see this kind of campaign as often, so it stands out.",
+        }.get(emirate, "")
+
+        if sentiment > 0.3:
+            stance = "I'd actually consider this — it lands for me."
+        elif sentiment < -0.3:
+            stance = "Not for me. It feels off given how I think about money and privacy."
+        else:
+            stance = "I'm somewhere in the middle. It's not bad, it's not for me either."
+
+        reaction_text = " ".join([nat_voice, emirate_grain, stance]).strip()
+        if not reaction_text:
+            reaction_text = stance
+
+        payload = {
+            "reaction_text": reaction_text,
+            "sentiment_score": sentiment,
+            "action_likelihood": action,
+            "segment_tags": tags,
+        }
+        return json.dumps(payload, ensure_ascii=False)
 
     def _generic(self, user_text: str, rng: random.Random) -> str:
         return json.dumps(
