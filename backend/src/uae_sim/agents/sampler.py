@@ -19,6 +19,8 @@ from ..knowledge import KnowledgeBase, load_knowledge
 from ..models import (
     Agent,
     BuyerArchetype,
+    Community,
+    CommunityFilters,
     Emirate,
     IncomeTier,
     Language,
@@ -315,60 +317,131 @@ def _archetype_weights(nat: NationalityCluster) -> dict[BuyerArchetype, float]:
     return base
 
 
-def sample_agents(n: int = 200, seed: int | None = None, kb: KnowledgeBase | None = None) -> list[Agent]:
-    """Draw ``n`` agents from the joint distribution.
+def _restrict(weights: dict, allowed: list | None) -> dict:
+    """Return ``weights`` keeping only keys whose enum value is in ``allowed``.
 
-    ``seed`` makes a run reproducible (recommended for spot-checking
-    distributions).
+    If ``allowed`` is None or empty, no restriction is applied.
+    """
+    if not allowed:
+        return weights
+    allowed_values = {a.value if hasattr(a, "value") else a for a in allowed}
+    out = {k: v for k, v in weights.items() if (k.value if hasattr(k, "value") else k) in allowed_values}
+    return out or weights  # if filter wipes everything, fall back to unfiltered
+
+
+def _restrict_base(base: dict[str, float] | None, allowed: list | None) -> dict[str, float] | None:
+    if base is None:
+        return None
+    if not allowed:
+        return base
+    allowed_values = {a.value if hasattr(a, "value") else a for a in allowed}
+    return {k: v for k, v in base.items() if k in allowed_values} or base
+
+
+def _sample_one_agent(
+    rng: random.Random,
+    demo,
+    filters: CommunityFilters,
+) -> Agent | None:
+    """Sample one agent honouring the community filters.
+
+    Returns None if the filter combination produces no viable nationality
+    (caller can decide to drop the slot or keep retrying).
+    """
+    # 1. nationality
+    nat_pool_full = list(demo.nationality_proportions.keys())
+    if filters.nationality_clusters:
+        allowed_nats = {n.value for n in filters.nationality_clusters}
+        nat_pool = [n for n in nat_pool_full if n in allowed_nats]
+    else:
+        nat_pool = nat_pool_full
+    if not nat_pool:
+        return None
+    nat_weights = [demo.nationality_proportions[k] for k in nat_pool]
+    nat_str = rng.choices(nat_pool, weights=nat_weights, k=1)[0]
+    nationality = NationalityCluster(nat_str)
+
+    # 2. emirate (conditional on nationality, restricted by filter)
+    em_weights = _restrict(EMIRATE_BIAS[nationality], filters.emirates)
+    em_base = _restrict_base(demo.emirate_proportions, filters.emirates)
+    emirate = _weighted_choice(rng, em_weights, base=em_base)
+
+    # 3. income tier
+    inc_weights = _restrict(INCOME_BIAS[nationality], filters.income_tiers)
+    inc_base = _restrict_base(demo.income_tier_proportions, filters.income_tiers)
+    income = _weighted_choice(rng, inc_weights, base=inc_base)
+
+    # 4. residency length
+    res_weights = _restrict(RESIDENCY_BIAS[nationality], filters.residency_lengths)
+    residency = _weighted_choice(rng, res_weights)
+
+    # 5. archetype
+    arch_weights = _restrict(_archetype_weights(nationality), filters.buyer_archetypes)
+    archetype = _weighted_choice(rng, arch_weights)
+
+    # 6. language profile
+    if filters.primary_languages:
+        allowed_lang_values = {l.value for l in filters.primary_languages}
+        pool = [(lang, w) for lang, w in PRIMARY_LANGUAGE[nationality] if lang.value in allowed_lang_values]
+        if not pool:
+            # Filter wipes this nationality's natural language pool — pick uniformly
+            # from the requested languages so we still produce a plausible row.
+            pool = [(Language(v), 1.0) for v in allowed_lang_values]
+        langs, weights = zip(*pool)
+        primary = rng.choices(list(langs), weights=list(weights), k=1)[0]
+    else:
+        primary = _pick_primary_language(rng, nationality)
+    secondaries = _pick_secondaries(rng, nationality, primary)
+    language_profile = LanguageProfile(primary=primary, secondaries=secondaries)
+
+    return Agent(
+        archetype=archetype,
+        nationality=nationality,
+        income_tier=income,
+        emirate=emirate,
+        residency=residency,
+        language_profile=language_profile,
+    )
+
+
+def sample_agents_for_community(
+    community: Community,
+    seed: int | None = None,
+    kb: KnowledgeBase | None = None,
+    n: int | None = None,
+) -> list[Agent]:
+    """Draw agents matching ``community.filters`` from the joint distribution.
+
+    Quantity defaults to ``community.target_size`` but ``n`` may override it
+    (the seed_db CLI wants explicit control). If a filter combination is so
+    narrow that fewer than the requested count can be produced, returns
+    whatever was sampled — never raises.
     """
     rng = random.Random(seed)
     knowledge = kb or load_knowledge()
     demo = knowledge.demographics
+    target = int(n if n is not None else community.target_size)
 
     agents: list[Agent] = []
-    for _ in range(n):
-        # 1. nationality from the marginal proportions
-        nat_pool = list(demo.nationality_proportions.keys())
-        nat_weights = [demo.nationality_proportions[k] for k in nat_pool]
-        nat_str = rng.choices(nat_pool, weights=nat_weights, k=1)[0]
-        nationality = NationalityCluster(nat_str)
-
-        # 2. emirate, conditional on nationality
-        emirate = _weighted_choice(
-            rng,
-            EMIRATE_BIAS[nationality],
-            base=demo.emirate_proportions,
-        )
-
-        # 3. income tier, conditional on nationality
-        income = _weighted_choice(
-            rng,
-            INCOME_BIAS[nationality],
-            base=demo.income_tier_proportions,
-        )
-
-        # 4. residency length
-        residency = _weighted_choice(rng, RESIDENCY_BIAS[nationality])
-
-        # 5. archetype
-        archetype = _weighted_choice(rng, _archetype_weights(nationality))
-
-        # 6. language profile
-        primary = _pick_primary_language(rng, nationality)
-        secondaries = _pick_secondaries(rng, nationality, primary)
-        language_profile = LanguageProfile(primary=primary, secondaries=secondaries)
-
-        agents.append(
-            Agent(
-                archetype=archetype,
-                nationality=nationality,
-                income_tier=income,
-                emirate=emirate,
-                residency=residency,
-                language_profile=language_profile,
-            )
-        )
+    misses = 0
+    while len(agents) < target and misses < target * 4:
+        a = _sample_one_agent(rng, demo, community.filters)
+        if a is None:
+            misses += 1
+            continue
+        agents.append(a)
     return agents
+
+
+def sample_agents(n: int = 200, seed: int | None = None, kb: KnowledgeBase | None = None) -> list[Agent]:
+    """Compatibility wrapper: draw ``n`` agents from the unfiltered joint distribution.
+
+    Equivalent to sampling against the default community (no filters). Kept
+    so legacy callers continue to work; new code should call
+    ``sample_agents_for_community`` directly.
+    """
+    default = Community(name="__transient_default__", is_default=True, target_size=n)
+    return sample_agents_for_community(default, seed=seed, kb=kb, n=n)
 
 
 def distribution_summary(agents: Iterable[Agent]) -> dict[str, dict[str, int]]:

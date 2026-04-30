@@ -19,6 +19,8 @@ import sys
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from ..agents.sampler import sample_agents_for_community
+from ..communities import get_community, get_default_community
 from ..config import settings
 from ..db import get_connection, init_db
 from ..knowledge import load_knowledge
@@ -26,6 +28,7 @@ from ..knowledge.world_state import fetch_world_state
 from ..models import (
     Agent,
     Brief,
+    Community,
     LanguageProfile,
     RunMode,
     RunStatus,
@@ -44,12 +47,23 @@ from .stage5_synthesis import (
 # --- DB helpers ---------------------------------------------------------------
 
 
-async def _load_all_agents() -> list[Agent]:
+async def _load_all_agents(community_id: str | None = None) -> list[Agent]:
+    """Load persisted agents from the DB, optionally filtered by community.
+
+    The default community owns the 200 seeded agents. Non-default communities
+    don't pre-materialize their populations — see ``resolve_run_population``
+    for the run-time sampling path.
+    """
+    sql = (
+        "SELECT id, archetype, nationality, income_tier, emirate, residency, "
+        "language_profile_json, narrative, behavioral_notes, created_at FROM agents"
+    )
+    params: tuple = ()
+    if community_id is not None:
+        sql += " WHERE community_id = ?"
+        params = (community_id,)
     async with get_connection() as db:
-        async with db.execute(
-            "SELECT id, archetype, nationality, income_tier, emirate, residency, "
-            "language_profile_json, narrative, behavioral_notes, created_at FROM agents"
-        ) as cur:
+        async with db.execute(sql, params) as cur:
             rows = await cur.fetchall()
     agents: list[Agent] = []
     for r in rows:
@@ -70,14 +84,48 @@ async def _load_all_agents() -> list[Agent]:
     return agents
 
 
-async def _create_run(brief: Brief) -> str:
+async def resolve_community(community_id: str | None) -> Community:
+    """Look up the requested community or fall back to the default."""
+    if community_id:
+        c = await get_community(community_id)
+        if c is None:
+            raise ValueError(f"community not found: {community_id}")
+        return c
+    return await get_default_community()
+
+
+async def resolve_run_population(community: Community, seed: int | None = None) -> list[Agent]:
+    """Return the agent pool a run should use against ``community``.
+
+    - Default community: load the persisted 200 from the DB (preserves
+      narratives, ids, and prior reactions).
+    - Custom community: sample a fresh in-memory population matching the
+      filters. Narratives stay empty in this case — agents are transient.
+    """
+    if community.is_default:
+        agents = await _load_all_agents(community_id=community.id)
+        if agents:
+            return agents
+        # Default community exists but is empty — fall through to fresh sample.
+    return sample_agents_for_community(community, seed=seed)
+
+
+async def _create_run(brief: Brief, community_id: str) -> str:
     run_id = uuid4().hex
     now = datetime.now(timezone.utc).isoformat()
     async with get_connection() as db:
         await db.execute(
-            "INSERT INTO runs (id, brief_json, status, validation_status, created_at, total_cost_usd) "
-            "VALUES (?, ?, ?, ?, ?, 0.0)",
-            (run_id, brief.model_dump_json(), RunStatus.running.value, "unverified", now),
+            "INSERT INTO runs (id, brief_json, status, validation_status, community_id, "
+            "created_at, total_cost_usd) "
+            "VALUES (?, ?, ?, ?, ?, ?, 0.0)",
+            (
+                run_id,
+                brief.model_dump_json(),
+                RunStatus.running.value,
+                "unverified",
+                community_id,
+                now,
+            ),
         )
         await db.commit()
     return run_id
@@ -106,19 +154,21 @@ async def _complete_run(run_id: str, status: RunStatus, total_cost: float) -> No
 # --- stage 2 driver -----------------------------------------------------------
 
 
-async def run_stage2(idea: str) -> int:
+async def run_stage2(idea: str, community_id: str | None = None) -> int:
     await init_db()
-    agents = await _load_all_agents()
+    community = await resolve_community(community_id)
+    agents = await resolve_run_population(community)
     if not agents:
         print(
-            "No agents in DB. Run: uv run python -m uae_sim.agents.seed_db --n 200",
+            "No agents available. For the default community, run:\n"
+            "  uv run python -m uae_sim.agents.seed_db --n 200",
             file=sys.stderr,
         )
         return 2
 
-    brief = Brief(mode=RunMode.reaction, campaign_text=idea)
-    run_id = await _create_run(brief)
-    print(f"run_id={run_id}", file=sys.stderr)
+    brief = Brief(mode=RunMode.reaction, campaign_text=idea, community_id=community.id)
+    run_id = await _create_run(brief, community_id=community.id)
+    print(f"run_id={run_id}  community={community.name} (n={len(agents)})", file=sys.stderr)
 
     kb = load_knowledge()
     world_state = await fetch_world_state(brief)
@@ -205,14 +255,16 @@ async def run_stage2(idea: str) -> int:
 # --- stage 3 driver -----------------------------------------------------------
 
 
-async def run_stage3(ideas_file: str, sample_size: int, seed: int | None) -> int:
+async def run_stage3(ideas_file: str, sample_size: int, seed: int | None, community_id: str | None = None) -> int:
     import yaml
 
     await init_db()
-    agents = await _load_all_agents()
+    community = await resolve_community(community_id)
+    agents = await resolve_run_population(community, seed=seed)
     if not agents:
         print(
-            "No agents in DB. Run: uv run python -m uae_sim.agents.seed_db --n 200",
+            "No agents available. For the default community, run:\n"
+            "  uv run python -m uae_sim.agents.seed_db --n 200",
             file=sys.stderr,
         )
         return 2
@@ -227,9 +279,10 @@ async def run_stage3(ideas_file: str, sample_size: int, seed: int | None) -> int
     brief = Brief(
         mode=RunMode.generate,
         goal_text=f"Stage 3 stakes test against {len(raw_ideas)} ideas from {ideas_file}",
+        community_id=community.id,
     )
-    run_id = await _create_run(brief)
-    print(f"run_id={run_id}", file=sys.stderr)
+    run_id = await _create_run(brief, community_id=community.id)
+    print(f"run_id={run_id}  community={community.name} (n={len(agents)})", file=sys.stderr)
 
     kb = load_knowledge()
     world_state = await fetch_world_state(brief)
@@ -324,14 +377,16 @@ async def run_stage3(ideas_file: str, sample_size: int, seed: int | None) -> int
 # --- stage 4 driver -----------------------------------------------------------
 
 
-async def run_stage4(ideas_file: str, top_n: int, rounds: int, network_size: int, seed: int | None) -> int:
+async def run_stage4(ideas_file: str, top_n: int, rounds: int, network_size: int, seed: int | None, community_id: str | None = None) -> int:
     import yaml
 
     await init_db()
-    agents = await _load_all_agents()
+    community = await resolve_community(community_id)
+    agents = await resolve_run_population(community, seed=seed)
     if not agents:
         print(
-            "No agents in DB. Run: uv run python -m uae_sim.agents.seed_db --n 200",
+            "No agents available. For the default community, run:\n"
+            "  uv run python -m uae_sim.agents.seed_db --n 200",
             file=sys.stderr,
         )
         return 2
@@ -347,9 +402,10 @@ async def run_stage4(ideas_file: str, top_n: int, rounds: int, network_size: int
     brief = Brief(
         mode=RunMode.generate,
         goal_text=f"Stage 4 equilibrium against {len(raw_ideas)} ideas, {rounds} rounds, n={network_size}",
+        community_id=community.id,
     )
-    run_id = await _create_run(brief)
-    print(f"run_id={run_id}", file=sys.stderr)
+    run_id = await _create_run(brief, community_id=community.id)
+    print(f"run_id={run_id}  community={community.name} (n={len(agents)})", file=sys.stderr)
 
     kb = load_knowledge()
     world_state = await fetch_world_state(brief)
@@ -449,24 +505,33 @@ async def run_full(
     rounds: int,
     network_size: int,
     seed: int | None,
+    community_id: str | None = None,
 ) -> int:
     """Reaction-mode end-to-end: load brief.yaml, run stages 2->3->4->5."""
     import yaml
 
     await init_db()
-    agents = await _load_all_agents()
-    if not agents:
-        print(
-            "No agents in DB. Run: uv run python -m uae_sim.agents.seed_db --n 200",
-            file=sys.stderr,
-        )
-        return 2
 
     with open(brief_file, "r", encoding="utf-8") as f:
         doc = yaml.safe_load(f)
 
     mode = doc.get("mode", "reaction")
     top_n = int(doc.get("top_n", 6))
+    # community_id from CLI overrides brief.yaml; brief.yaml may also set it
+    requested_community = community_id or doc.get("community_id")
+    community = await resolve_community(requested_community)
+    agents = await resolve_run_population(community, seed=seed)
+    if not agents:
+        print(
+            "No agents available. For the default community, run:\n"
+            "  uv run python -m uae_sim.agents.seed_db --n 200",
+            file=sys.stderr,
+        )
+        return 2
+    print(
+        f"Community: {community.name} (id={community.id}) — n={len(agents)}",
+        file=sys.stderr,
+    )
 
     if mode == "reaction":
         campaign_text = doc.get("campaign_text")
@@ -487,6 +552,7 @@ async def run_full(
             campaign_text=campaign_text,
             brand_context=doc.get("brand_context"),
             target_segments=doc.get("target_segments"),
+            community_id=community.id,
         )
         generated_pool: list[dict] = []
     elif mode == "generate":
@@ -499,13 +565,14 @@ async def run_full(
             goal_text=goal_text,
             brand_context=doc.get("brand_context"),
             target_segments=doc.get("target_segments"),
+            community_id=community.id,
         )
         ideas = []  # filled by Stage 1 below
         generated_pool = []
     else:
         print(f"unknown mode: {mode!r}", file=sys.stderr)
         return 2
-    run_id = await _create_run(brief)
+    run_id = await _create_run(brief, community_id=community.id)
     print(f"run_id={run_id}", file=sys.stderr)
 
     kb = load_knowledge()
@@ -664,29 +731,30 @@ def main() -> int:
     parser.add_argument("--rounds", type=int, default=4, help="Stage 4 rounds")
     parser.add_argument("--network-size", type=int, default=50, help="Stage 4 network size")
     parser.add_argument("--seed", type=int, default=None, help="RNG seed for sampling/network")
+    parser.add_argument("--community-id", type=str, default=None, help="Run against this community (default if omitted)")
     args = parser.parse_args()
 
     if args.full:
         if not args.brief_file:
             parser.error("--brief-file is required with --full")
         return asyncio.run(
-            run_full(args.brief_file, args.sample_size, args.rounds, args.network_size, args.seed)
+            run_full(args.brief_file, args.sample_size, args.rounds, args.network_size, args.seed, args.community_id)
         )
     if args.stage is None:
         parser.error("--stage or --full is required")
     if args.stage == 2:
         if not args.idea:
             parser.error("--idea is required for --stage 2")
-        return asyncio.run(run_stage2(args.idea))
+        return asyncio.run(run_stage2(args.idea, args.community_id))
     if args.stage == 3:
         if not args.ideas_file:
             parser.error("--ideas-file is required for --stage 3")
-        return asyncio.run(run_stage3(args.ideas_file, args.sample_size, args.seed))
+        return asyncio.run(run_stage3(args.ideas_file, args.sample_size, args.seed, args.community_id))
     if args.stage == 4:
         if not args.ideas_file:
             parser.error("--ideas-file is required for --stage 4")
         return asyncio.run(
-            run_stage4(args.ideas_file, args.top_n, args.rounds, args.network_size, args.seed)
+            run_stage4(args.ideas_file, args.top_n, args.rounds, args.network_size, args.seed, args.community_id)
         )
     parser.error(f"Stage {args.stage} not yet implemented")
     return 2  # unreachable

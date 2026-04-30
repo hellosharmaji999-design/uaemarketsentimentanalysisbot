@@ -10,6 +10,18 @@
 #   - Joint-distribution hints are heuristics, not measured.
 #
 # All proportions sum to ~1.0 (small rounding tolerated by sampler).
+#
+# COMMUNITY-FILTER GAP (added in Step 6.5):
+#   The sampler now supports per-community filtering on the joint of
+#   (nationality × emirate × income × residency × archetype × primary_language).
+#   The marginals here, combined with the EMIRATE_BIAS / INCOME_BIAS /
+#   RESIDENCY_BIAS conditional tables in agents/sampler.py, are sufficient
+#   for two-way joints (e.g. "Filipino in Dubai", "Emirati at 80K+").
+#   Three-way and tighter joints ("Dubai + Filipino + 80K+ + age 25-35")
+#   currently rely on independence assumptions and may produce biased samples
+#   for very narrow filter combinations. If we need tighter accuracy for
+#   cross-cut age/gender slices in future, add an explicit joint-distribution
+#   table here (or supplement with empirical micro-cells from labour data).
 
 confidence: medium
 

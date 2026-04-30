@@ -13,6 +13,7 @@ import json
 import sys
 from datetime import datetime, timezone
 
+from ..communities import get_default_community
 from ..config import settings
 from ..db import get_connection, init_db
 from ..knowledge import load_knowledge
@@ -34,14 +35,14 @@ async def _wipe_agents() -> None:
         await db.commit()
 
 
-async def _insert_agent(agent: Agent, narrative: str) -> None:
+async def _insert_agent(agent: Agent, narrative: str, community_id: str) -> None:
     async with get_connection() as db:
         await db.execute(
             """
             INSERT INTO agents
                 (id, archetype, nationality, income_tier, emirate, residency,
-                 language_profile_json, narrative, behavioral_notes, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 language_profile_json, narrative, behavioral_notes, community_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 agent.id,
@@ -53,6 +54,7 @@ async def _insert_agent(agent: Agent, narrative: str) -> None:
                 agent.language_profile.model_dump_json(),
                 narrative,
                 agent.behavioral_notes,
+                community_id,
                 agent.created_at.isoformat(),
             ),
         )
@@ -113,9 +115,10 @@ async def main_async(n: int, seed: int | None, force: bool) -> int:
     print(f"Done in {dt:.1f}s, total cost ~${total_cost:.4f}", file=sys.stderr)
 
     print("Inserting into DB...", file=sys.stderr)
+    default_community = await get_default_community()
     for a, narrative in zip(agents, narratives):
         a.narrative = narrative
-        await _insert_agent(a, narrative)
+        await _insert_agent(a, narrative, community_id=default_community.id)
 
     summary = distribution_summary(agents)
     print(json.dumps({"count": len(agents), "cost_usd": total_cost, "distribution": summary}, indent=2))

@@ -141,6 +141,41 @@ class Agent(BaseModel):
 # --- Brief / Run --------------------------------------------------------------
 
 
+class CommunityFilters(BaseModel):
+    """Constraint spec used to sample agents from the joint distribution.
+
+    Empty / None fields are interpreted as 'leave random' — sampling falls
+    back to the natural marginal/conditional weights for that dimension.
+    Filled list fields constrain sampling to the listed values.
+    """
+
+    nationality_clusters: list[NationalityCluster] | None = None
+    emirates: list[Emirate] | None = None
+    income_tiers: list[IncomeTier] | None = None
+    residency_lengths: list[ResidencyLength] | None = None
+    buyer_archetypes: list[BuyerArchetype] | None = None
+    primary_languages: list[Language] | None = None
+    # Fields kept for forward-compat with future Agent attrs. Today the Agent
+    # model doesn't carry age/gender, so these are accepted for storage in the
+    # community spec but ignored by the sampler. Once the Agent model gains
+    # those fields the sampler can start enforcing them without a migration.
+    age_min: int | None = None
+    age_max: int | None = None
+    gender: str | None = None
+
+
+class Community(BaseModel):
+    id: str = Field(default_factory=_new_id)
+    name: str
+    description: str | None = None
+    is_default: bool = False
+    filters: CommunityFilters = Field(default_factory=CommunityFilters)
+    target_size: int = 200
+    random_fields: list[str] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=_utcnow)
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
 class Brief(BaseModel):
     mode: RunMode
     campaign_text: str | None = None
@@ -148,6 +183,7 @@ class Brief(BaseModel):
     target_segments: list[str] | None = None
     language_constraints: list[Language] | None = None
     brand_context: str | None = None
+    community_id: str | None = None  # None => default community resolved at run start
 
     @model_validator(mode="after")
     def _check_mode_fields(self) -> "Brief":
@@ -214,6 +250,7 @@ class SynthesisReport(BaseModel):
 class Run(BaseModel):
     id: str = Field(default_factory=_new_id)
     brief: Brief
+    community_id: str = ""  # always populated at run start (resolved to default if blank)
     status: RunStatus = RunStatus.pending
     validation_status: ValidationStatus = ValidationStatus.unverified
     created_at: datetime = Field(default_factory=_utcnow)

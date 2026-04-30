@@ -335,6 +335,41 @@ Step Complete summary with the rank tables. **STOP.** Wait for confirmation. Thi
 
 ---
 
+## Step 6.5 — Inserted: Community model and per-community sampling
+
+**Inserted out-of-band between Steps 6 and 7.** Subsequent step numbers are
+unchanged.
+
+### Goal
+Introduce the **Community** entity into the data model: a named, filterable
+specification of agents that briefs run against. The existing default
+population becomes the "Default UAE Insurance Buyers" community. Future runs
+can target custom communities (e.g., "Dubai Filipino Insurance Shoppers").
+
+### Status
+**Complete.** Migration runs idempotently; default community auto-seeded;
+existing 200 agents reassigned; sampler honours `CommunityFilters`; CLI
+verbs (`list` / `create` / `show` / `delete`) wired up; runner + API accept
+`--community-id` / `community_id` and persist it on `runs`. See the
+inserted-step plan for the full deliverable list.
+
+### Definition of done
+- DB migrates cleanly from the prior schema (no data loss; auto backup
+  written before structural ALTERs)
+- Default community exists and owns all 200 existing agents
+- `uv run python -m uae_sim.communities.cli create --filters-file <yaml>`
+  creates a custom community
+- Stage 2/3/4/full runs accept `--community-id` and write that id onto the
+  `runs` row
+- Default-community runs reproduce prior behaviour (no regressions)
+- API exposes `GET/POST/DELETE /api/communities` for the future UI
+
+### After Step 6.5
+Resume the original plan at **Step 7 (Equilibrium simulation)** — already
+implemented in earlier session, no additional work required there.
+
+---
+
 ## Step 7 — Stage 4: Equilibrium simulation
 
 ### Goal

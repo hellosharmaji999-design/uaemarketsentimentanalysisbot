@@ -23,11 +23,19 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
+from .agents.sampler import sample_agents_for_community
+from .communities import (
+    create_community,
+    delete_community,
+    get_community,
+    get_default_community,
+    list_communities,
+)
 from .config import settings
 from .db import get_connection, init_db
 from .knowledge import load_knowledge
 from .knowledge.world_state import fetch_world_state
-from .models import Agent, Brief, LanguageProfile, RunMode, RunStatus
+from .models import Agent, Brief, Community, CommunityFilters, LanguageProfile, RunMode, RunStatus
 from .pipeline.stage2_adversarial import run_adversarial
 from .pipeline.stage3_stakes import STAKE_TYPES, run_stakes
 from .pipeline.stage4_equilibrium import run_equilibrium
@@ -58,12 +66,17 @@ async def _startup() -> None:
 # --- DB helpers ---------------------------------------------------------------
 
 
-async def _load_all_agents() -> list[Agent]:
+async def _load_all_agents(community_id: str | None = None) -> list[Agent]:
+    sql = (
+        "SELECT id, archetype, nationality, income_tier, emirate, residency, "
+        "language_profile_json, narrative, behavioral_notes, created_at FROM agents"
+    )
+    params: tuple = ()
+    if community_id is not None:
+        sql += " WHERE community_id = ?"
+        params = (community_id,)
     async with get_connection() as db:
-        async with db.execute(
-            "SELECT id, archetype, nationality, income_tier, emirate, residency, "
-            "language_profile_json, narrative, behavioral_notes, created_at FROM agents"
-        ) as cur:
+        async with db.execute(sql, params) as cur:
             rows = await cur.fetchall()
     agents: list[Agent] = []
     for r in rows:
@@ -82,6 +95,24 @@ async def _load_all_agents() -> list[Agent]:
             )
         )
     return agents
+
+
+async def _resolve_community(community_id: str | None) -> Community:
+    if community_id:
+        c = await get_community(community_id)
+        if c is None:
+            raise HTTPException(status_code=404, detail=f"community not found: {community_id}")
+        return c
+    return await get_default_community()
+
+
+async def _resolve_population(community: Community, seed: int | None = None) -> list[Agent]:
+    """Persisted agents for the default community, fresh sample otherwise."""
+    if community.is_default:
+        agents = await _load_all_agents(community_id=community.id)
+        if agents:
+            return agents
+    return sample_agents_for_community(community, seed=seed)
 
 
 # --- response models ----------------------------------------------------------
@@ -127,6 +158,7 @@ class Stage2Response(BaseModel):
 
 class Stage2Request(BaseModel):
     idea: str = Field(..., min_length=4, max_length=2000)
+    community_id: str | None = None
 
 
 class RunListItem(BaseModel):
@@ -137,6 +169,7 @@ class RunListItem(BaseModel):
     completed_at: str | None
     total_cost_usd: float
     idea: str | None
+    community_id: str | None = None
 
 
 class RunEventOut(BaseModel):
@@ -151,6 +184,7 @@ class RunDetail(BaseModel):
     brief: dict
     status: str
     validation_status: str
+    community_id: str | None = None
     created_at: str
     completed_at: str | None
     total_cost_usd: float
@@ -179,23 +213,97 @@ async def agents_summary() -> AgentSummary:
     )
 
 
+# --- communities --------------------------------------------------------------
+
+
+class CommunityOut(BaseModel):
+    id: str
+    name: str
+    description: str | None
+    is_default: bool
+    target_size: int
+    random_fields: list[str]
+    filters: dict
+    created_at: str
+    updated_at: str
+
+
+def _community_to_out(c: Community) -> CommunityOut:
+    return CommunityOut(
+        id=c.id,
+        name=c.name,
+        description=c.description,
+        is_default=c.is_default,
+        target_size=c.target_size,
+        random_fields=c.random_fields,
+        filters=c.filters.model_dump(exclude_none=True),
+        created_at=c.created_at.isoformat() if hasattr(c.created_at, "isoformat") else str(c.created_at),
+        updated_at=c.updated_at.isoformat() if hasattr(c.updated_at, "isoformat") else str(c.updated_at),
+    )
+
+
+class CommunityCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    description: str | None = None
+    target_size: int = Field(200, ge=10, le=2000)
+    filters: CommunityFilters = Field(default_factory=CommunityFilters)
+
+
+@app.get("/api/communities", response_model=list[CommunityOut])
+async def get_communities() -> list[CommunityOut]:
+    return [_community_to_out(c) for c in await list_communities()]
+
+
+@app.post("/api/communities", response_model=CommunityOut, status_code=201)
+async def post_community(req: CommunityCreateRequest) -> CommunityOut:
+    try:
+        c = await create_community(
+            name=req.name,
+            description=req.description,
+            filters=req.filters,
+            target_size=req.target_size,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return _community_to_out(c)
+
+
+@app.get("/api/communities/{community_id}", response_model=CommunityOut)
+async def get_community_endpoint(community_id: str) -> CommunityOut:
+    c = await get_community(community_id)
+    if c is None:
+        raise HTTPException(status_code=404, detail="community not found")
+    return _community_to_out(c)
+
+
+@app.delete("/api/communities/{community_id}", status_code=204)
+async def delete_community_endpoint(community_id: str) -> None:
+    try:
+        await delete_community(community_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="community not found")
+    except PermissionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/api/runs/stage2", response_model=Stage2Response)
 async def post_stage2(req: Stage2Request) -> Stage2Response:
-    agents = await _load_all_agents()
+    community = await _resolve_community(req.community_id)
+    agents = await _resolve_population(community)
     if not agents:
         raise HTTPException(
             status_code=400,
-            detail="No agents in DB. Run: uv run python -m uae_sim.agents.seed_db --n 200",
+            detail="No agents available. Seed default with: uv run python -m uae_sim.agents.seed_db --n 200",
         )
 
-    brief = Brief(mode=RunMode.reaction, campaign_text=req.idea)
+    brief = Brief(mode=RunMode.reaction, campaign_text=req.idea, community_id=community.id)
     run_id = uuid4().hex
     now = datetime.now(timezone.utc).isoformat()
     async with get_connection() as db:
         await db.execute(
-            "INSERT INTO runs (id, brief_json, status, validation_status, created_at, total_cost_usd) "
-            "VALUES (?, ?, ?, ?, ?, 0.0)",
-            (run_id, brief.model_dump_json(), RunStatus.running.value, "unverified", now),
+            "INSERT INTO runs (id, brief_json, status, validation_status, community_id, created_at, total_cost_usd) "
+            "VALUES (?, ?, ?, ?, ?, ?, 0.0)",
+            (run_id, brief.model_dump_json(), RunStatus.running.value, "unverified", community.id, now),
         )
         await db.commit()
 
@@ -277,6 +385,7 @@ class Stage3Request(BaseModel):
     ideas: list[IdeaIn] = Field(..., min_length=1, max_length=7)
     sample_size: int = Field(100, ge=10, le=200)
     seed: int | None = None
+    community_id: str | None = None
 
 
 class Stage3Response(BaseModel):
@@ -296,11 +405,12 @@ class Stage3Response(BaseModel):
 
 @app.post("/api/runs/stage3", response_model=Stage3Response)
 async def post_stage3(req: Stage3Request) -> Stage3Response:
-    agents = await _load_all_agents()
+    community = await _resolve_community(req.community_id)
+    agents = await _resolve_population(community, seed=req.seed)
     if not agents:
         raise HTTPException(
             status_code=400,
-            detail="No agents in DB. Run: uv run python -m uae_sim.agents.seed_db --n 200",
+            detail="No agents available. Seed default with: uv run python -m uae_sim.agents.seed_db --n 200",
         )
 
     ideas_payload = [
@@ -309,14 +419,15 @@ async def post_stage3(req: Stage3Request) -> Stage3Response:
     brief = Brief(
         mode=RunMode.generate,
         goal_text=f"Stage 3 stakes test against {len(ideas_payload)} ideas",
+        community_id=community.id,
     )
     run_id = uuid4().hex
     now = datetime.now(timezone.utc).isoformat()
     async with get_connection() as db:
         await db.execute(
-            "INSERT INTO runs (id, brief_json, status, validation_status, created_at, total_cost_usd) "
-            "VALUES (?, ?, ?, ?, ?, 0.0)",
-            (run_id, brief.model_dump_json(), RunStatus.running.value, "unverified", now),
+            "INSERT INTO runs (id, brief_json, status, validation_status, community_id, created_at, total_cost_usd) "
+            "VALUES (?, ?, ?, ?, ?, ?, 0.0)",
+            (run_id, brief.model_dump_json(), RunStatus.running.value, "unverified", community.id, now),
         )
         await db.commit()
 
@@ -400,6 +511,7 @@ class Stage4Request(BaseModel):
     rounds: int = Field(4, ge=2, le=6)
     network_size: int = Field(50, ge=10, le=80)
     seed: int | None = None
+    community_id: str | None = None
 
 
 class Stage4IdeaDetail(BaseModel):
@@ -427,11 +539,12 @@ class Stage4Response(BaseModel):
 
 @app.post("/api/runs/stage4", response_model=Stage4Response)
 async def post_stage4(req: Stage4Request) -> Stage4Response:
-    agents = await _load_all_agents()
+    community = await _resolve_community(req.community_id)
+    agents = await _resolve_population(community, seed=req.seed)
     if not agents:
         raise HTTPException(
             status_code=400,
-            detail="No agents in DB. Run: uv run python -m uae_sim.agents.seed_db --n 200",
+            detail="No agents available. Seed default with: uv run python -m uae_sim.agents.seed_db --n 200",
         )
 
     ideas_payload = [
@@ -440,14 +553,15 @@ async def post_stage4(req: Stage4Request) -> Stage4Response:
     brief = Brief(
         mode=RunMode.generate,
         goal_text=f"Stage 4 equilibrium against {len(ideas_payload)} ideas",
+        community_id=community.id,
     )
     run_id = uuid4().hex
     now = datetime.now(timezone.utc).isoformat()
     async with get_connection() as db:
         await db.execute(
-            "INSERT INTO runs (id, brief_json, status, validation_status, created_at, total_cost_usd) "
-            "VALUES (?, ?, ?, ?, ?, 0.0)",
-            (run_id, brief.model_dump_json(), RunStatus.running.value, "unverified", now),
+            "INSERT INTO runs (id, brief_json, status, validation_status, community_id, created_at, total_cost_usd) "
+            "VALUES (?, ?, ?, ?, ?, ?, 0.0)",
+            (run_id, brief.model_dump_json(), RunStatus.running.value, "unverified", community.id, now),
         )
         await db.commit()
 
@@ -554,6 +668,7 @@ class FullRunRequest(BaseModel):
     rounds: int = Field(4, ge=2, le=6)
     network_size: int = Field(50, ge=10, le=80)
     seed: int | None = None
+    community_id: str | None = None
 
 
 class FullRunResponse(BaseModel):
@@ -587,11 +702,12 @@ async def post_full(req: FullRunRequest) -> FullRunStarted:
     for live event progress, or polls ``/api/runs/{run_id}`` for the
     consolidated state when complete.
     """
-    agents = await _load_all_agents()
+    community = await _resolve_community(req.community_id)
+    agents = await _resolve_population(community, seed=req.seed)
     if not agents:
         raise HTTPException(
             status_code=400,
-            detail="No agents in DB. Run: uv run python -m uae_sim.agents.seed_db --n 200",
+            detail="No agents available. Seed default with: uv run python -m uae_sim.agents.seed_db --n 200",
         )
 
     if req.mode == "reaction":
@@ -606,6 +722,7 @@ async def post_full(req: FullRunRequest) -> FullRunStarted:
             campaign_text=req.campaign_text,
             brand_context=req.brand_context,
             target_segments=req.target_segments,
+            community_id=community.id,
         )
     else:  # generate
         if not req.goal_text:
@@ -616,15 +733,16 @@ async def post_full(req: FullRunRequest) -> FullRunStarted:
             goal_text=req.goal_text,
             brand_context=req.brand_context,
             target_segments=req.target_segments,
+            community_id=community.id,
         )
 
     run_id = uuid4().hex
     now = datetime.now(timezone.utc).isoformat()
     async with get_connection() as db:
         await db.execute(
-            "INSERT INTO runs (id, brief_json, status, validation_status, created_at, total_cost_usd) "
-            "VALUES (?, ?, ?, ?, ?, 0.0)",
-            (run_id, brief.model_dump_json(), RunStatus.running.value, "unverified", now),
+            "INSERT INTO runs (id, brief_json, status, validation_status, community_id, created_at, total_cost_usd) "
+            "VALUES (?, ?, ?, ?, ?, ?, 0.0)",
+            (run_id, brief.model_dump_json(), RunStatus.running.value, "unverified", community.id, now),
         )
         await db.commit()
 
@@ -804,13 +922,19 @@ async def _execute_full_run(
 
 
 @app.get("/api/runs", response_model=list[RunListItem])
-async def list_runs(limit: int = 20) -> list[RunListItem]:
+async def list_runs(limit: int = 20, community_id: str | None = None) -> list[RunListItem]:
+    sql = (
+        "SELECT id, brief_json, status, validation_status, created_at, completed_at, "
+        "total_cost_usd, community_id FROM runs"
+    )
+    params: list = []
+    if community_id:
+        sql += " WHERE community_id = ?"
+        params.append(community_id)
+    sql += " ORDER BY created_at DESC LIMIT ?"
+    params.append(limit)
     async with get_connection() as db:
-        async with db.execute(
-            "SELECT id, brief_json, status, validation_status, created_at, completed_at, total_cost_usd "
-            "FROM runs ORDER BY created_at DESC LIMIT ?",
-            (limit,),
-        ) as cur:
+        async with db.execute(sql, params) as cur:
             rows = await cur.fetchall()
     out: list[RunListItem] = []
     for r in rows:
@@ -828,6 +952,7 @@ async def list_runs(limit: int = 20) -> list[RunListItem]:
                 completed_at=r[5],
                 total_cost_usd=r[6],
                 idea=idea,
+                community_id=r[7],
             )
         )
     return out
@@ -837,8 +962,8 @@ async def list_runs(limit: int = 20) -> list[RunListItem]:
 async def get_run(run_id: str) -> RunDetail:
     async with get_connection() as db:
         async with db.execute(
-            "SELECT id, brief_json, status, validation_status, created_at, completed_at, total_cost_usd "
-            "FROM runs WHERE id = ?",
+            "SELECT id, brief_json, status, validation_status, created_at, completed_at, "
+            "total_cost_usd, community_id FROM runs WHERE id = ?",
             (run_id,),
         ) as cur:
             row = await cur.fetchone()
@@ -859,6 +984,7 @@ async def get_run(run_id: str) -> RunDetail:
         brief=json.loads(row[1]),
         status=row[2],
         validation_status=row[3],
+        community_id=row[7],
         created_at=row[4],
         completed_at=row[5],
         total_cost_usd=row[6],
