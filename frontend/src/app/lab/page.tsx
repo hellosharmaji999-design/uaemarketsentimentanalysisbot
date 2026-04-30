@@ -257,8 +257,10 @@ export default function Home() {
   }
 
   useEffect(() => {
+    /* eslint-disable react-hooks/set-state-in-effect */
     loadSummary();
     loadRecent();
+    /* eslint-enable react-hooks/set-state-in-effect */
   }, []);
 
   async function runFull() {
@@ -301,6 +303,7 @@ export default function Home() {
       await new Promise<void>((resolve, reject) => {
         const es = new EventSource(`${API}/api/runs/${run_id}/stream`);
 
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const handle = (label: string, payload: any) => {
           setFullProgress((prev) => [...prev, label]);
           if (payload && typeof payload.cost_usd === "number") {

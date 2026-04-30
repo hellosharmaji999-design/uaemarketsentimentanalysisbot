@@ -10,23 +10,28 @@ import {
   Stage3Payload,
 } from "@/lib/api";
 import { streamRun, StreamEvent } from "@/lib/sse";
-import { ProgressFeed } from "@/components/ProgressFeed";
-import { SegmentGrid } from "@/components/SegmentGrid";
-import { UAEMap } from "@/components/UAEMap";
-import { AgentInspector } from "@/components/AgentInspector";
-
-const STAKE_TYPES = ["attention", "money", "social", "action"] as const;
-type StakeType = (typeof STAKE_TYPES)[number];
+import { useViewPrefs } from "@/lib/prefs";
+import { STAKES, Stake, emirateLabel } from "@/lib/taxonomy";
+import { StatusPill } from "@/components/StatusPill";
+import { Verdict } from "@/components/viz/Verdict";
+import { StakeRadar } from "@/components/viz/StakeRadar";
+import { PipelineStrip } from "@/components/viz/PipelineStrip";
+import { Heatmap } from "@/components/viz/Heatmap";
+import { UAEMap } from "@/components/viz/UAEMap";
+import { Insights } from "@/components/viz/Insights";
+import { AgentDrawer, AgentDrawerFilter } from "@/components/AgentDrawer";
 
 export default function RunDetailPage() {
   const params = useParams<{ id: string }>();
   const runId = params.id;
+  const { prefs } = useViewPrefs();
 
   const [events, setEvents] = useState<StreamEvent[]>([]);
   const [isRunning, setIsRunning] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const closeRef = useRef<(() => void) | null>(null);
 
+  const [runMeta, setRunMeta] = useState<RunDetail | null>(null);
   const [stage3, setStage3] = useState<Stage3Payload | null>(null);
   const [stage5, setStage5] = useState<{
     ideas: { id: string; text: string }[];
@@ -43,11 +48,8 @@ export default function RunDetailPage() {
   } | null>(null);
 
   const [selectedIdea, setSelectedIdea] = useState<string | null>(null);
-  const [selectedStake, setSelectedStake] = useState<StakeType>("action");
-  const [inspector, setInspector] = useState<
-    | { nationality?: string; archetype?: string; emirate?: string; title: string }
-    | null
-  >(null);
+  const [stake, setStake] = useState<Stake>("action");
+  const [drawer, setDrawer] = useState<AgentDrawerFilter | null>(null);
 
   const cumulativeCost = useMemo(() => {
     let total = 0;
@@ -57,60 +59,6 @@ export default function RunDetailPage() {
     }
     return total;
   }, [events]);
-
-  // Subscribe to SSE for live runs; if the run is already complete, fall back
-  // to GET /api/runs/{id} and replay events into the same state.
-  useEffect(() => {
-    if (!runId) return;
-    let cancelled = false;
-
-    api
-      .getRun(runId)
-      .then((detail: RunDetail) => {
-        if (cancelled) return;
-        const replay = detail.events.map((e) => ({
-          stage: e.stage,
-          event_type: e.event_type,
-          payload: e.payload as Record<string, unknown>,
-          ts: e.ts,
-        }));
-        setEvents(replay);
-        absorbEvents(replay);
-        if (detail.status === "complete" || detail.status === "failed") {
-          setIsRunning(false);
-          return;
-        }
-        // Still running — open SSE for the rest.
-        const close = streamRun(runId, {
-          onEvent: (ev) => {
-            // Avoid double-counting events we already saw in the replay.
-            setEvents((prev) => {
-              if (prev.some((p) => p.ts === ev.ts && p.event_type === ev.event_type)) {
-                return prev;
-              }
-              return [...prev, ev];
-            });
-            absorbEvents([ev]);
-          },
-          onComplete: () => setIsRunning(false),
-          onError: (err) => {
-            setError(err.message);
-            setIsRunning(false);
-          },
-        });
-        closeRef.current = close;
-      })
-      .catch((e) => {
-        setError(e.message);
-        setIsRunning(false);
-      });
-
-    return () => {
-      cancelled = true;
-      closeRef.current?.();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runId]);
 
   function absorbEvents(evs: StreamEvent[]) {
     for (const ev of evs) {
@@ -133,194 +81,525 @@ export default function RunDetailPage() {
           stage_costs: (p.stage_costs as Record<string, number>) ?? {},
           mode: p.mode as string | undefined,
         });
-        // Default-select the top-ranked idea for the grid + map.
         const top = (p.ranked_ideas as RankedIdea[])?.[0];
         if (top) setSelectedIdea((cur) => cur ?? top.idea_id);
       }
     }
   }
 
-  // Per-emirate score for the map, derived from stage 3 by_emirate.
+  useEffect(() => {
+    if (!runId) return;
+    let cancelled = false;
+
+    api
+      .getRun(runId)
+      .then((detail: RunDetail) => {
+        if (cancelled) return;
+        setRunMeta(detail);
+        const replay = detail.events.map((e) => ({
+          stage: e.stage,
+          event_type: e.event_type,
+          payload: e.payload as Record<string, unknown>,
+          ts: e.ts,
+        }));
+        setEvents(replay);
+        absorbEvents(replay);
+        if (detail.status === "complete" || detail.status === "failed") {
+          setIsRunning(false);
+          return;
+        }
+        const close = streamRun(runId, {
+          onEvent: (ev) => {
+            setEvents((prev) => {
+              if (prev.some((p) => p.ts === ev.ts && p.event_type === ev.event_type)) {
+                return prev;
+              }
+              return [...prev, ev];
+            });
+            absorbEvents([ev]);
+          },
+          onComplete: () => {
+            setIsRunning(false);
+            api.getRun(runId).then(setRunMeta).catch(() => {});
+          },
+          onError: (err) => {
+            setError(err.message);
+            setIsRunning(false);
+          },
+        });
+        closeRef.current = close;
+      })
+      .catch((e) => {
+        setError(e.message);
+        setIsRunning(false);
+      });
+
+    return () => {
+      cancelled = true;
+      closeRef.current?.();
+    };
+  }, [runId]);
+
+  // Per-emirate score for the map.
   const emirateScores = useMemo(() => {
     if (!stage3 || !selectedIdea) return {};
     const out: Record<string, number> = {};
     for (const [emi, st] of Object.entries(stage3.by_emirate || {})) {
-      out[emi] = st?.[selectedStake]?.[selectedIdea] ?? 0;
+      out[emi] = st?.[stake]?.[selectedIdea] ?? 0;
     }
     return out;
-  }, [stage3, selectedIdea, selectedStake]);
+  }, [stage3, selectedIdea, stake]);
+
+  // Stake values for the radar.
+  const radarValues = useMemo(() => {
+    if (!stage3 || !selectedIdea) return [0, 0, 0, 0];
+    return STAKES.map((s) => stage3.rankings?.[s]?.[selectedIdea] ?? 0);
+  }, [stage3, selectedIdea]);
+
+  // Brief / meta line.
+  const briefIdea = pickBriefIdea(runMeta);
+  const briefSnapshot = pickBriefMeta(runMeta);
+  const top = stage5?.ranked_ideas.find((r) => r.idea_id === selectedIdea) ??
+    stage5?.ranked_ideas[0] ??
+    null;
+
+  const totalCost = stage5?.total_cost_usd ?? cumulativeCost;
+  const duration = stage5?.duration_s;
+  const status = runMeta?.status ?? (isRunning ? "running" : "running");
+  const validation = runMeta?.validation_status ?? "—";
 
   return (
-    <main className="mx-auto max-w-6xl space-y-6 px-6 py-8">
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <div>
-          <div className="text-xs uppercase tracking-wide text-zinc-500">
-            run · <span className="font-mono text-zinc-700">{runId.slice(0, 12)}</span>
+    <div className="page" style={{ paddingTop: 24 }}>
+      {/* Run header */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "flex-start",
+          justifyContent: "space-between",
+          gap: 24,
+          marginBottom: 20,
+          flexWrap: "wrap",
+        }}
+      >
+        <div style={{ minWidth: 0, flex: "1 1 480px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <span className="eyebrow">Run</span>
+            <span
+              style={{
+                fontFamily: "var(--font-mono)",
+                fontSize: 12,
+                color: "var(--ink-2)",
+              }}
+            >
+              {runId}
+            </span>
+            <StatusPill status={status} />
+            <span style={{ fontSize: 11, color: "var(--ink-3)", marginLeft: 4 }}>
+              validation · {validation}
+            </span>
           </div>
-          <h1 className="text-2xl font-semibold tracking-tight">
-            {stage5?.mode === "generate" ? "Generate-mode run" : "Reaction-mode run"}
+          <h1
+            style={{
+              fontSize: 28,
+              fontWeight: 600,
+              letterSpacing: "-0.02em",
+              marginTop: 10,
+              maxWidth: 720,
+              lineHeight: 1.2,
+            }}
+          >
+            {briefIdea ?? (stage5?.mode === "generate" ? "Generate-mode run" : "Reaction-mode run")}
           </h1>
+          <div
+            style={{
+              display: "flex",
+              gap: 18,
+              marginTop: 12,
+              fontSize: 12,
+              color: "var(--ink-2)",
+              flexWrap: "wrap",
+            }}
+          >
+            <span>
+              Mode ·{" "}
+              <strong style={{ color: "var(--ink)", fontWeight: 500 }}>
+                {stage5?.mode ?? briefSnapshot.mode ?? "—"}
+              </strong>
+            </span>
+            <span>
+              Sample ·{" "}
+              <strong className="tnum" style={{ color: "var(--ink)", fontWeight: 500 }}>
+                n={briefSnapshot.sample_size ?? "—"}
+              </strong>
+            </span>
+            <span>
+              Rounds ·{" "}
+              <strong className="tnum" style={{ color: "var(--ink)", fontWeight: 500 }}>
+                {briefSnapshot.rounds ?? "—"}
+              </strong>
+            </span>
+            <span>
+              Duration ·{" "}
+              <strong className="tnum" style={{ color: "var(--ink)", fontWeight: 500 }}>
+                {duration !== undefined ? `${duration.toFixed(1)}s` : isRunning ? "running…" : "—"}
+              </strong>
+            </span>
+            <span>
+              Cost ·{" "}
+              <strong
+                className="tnum"
+                style={{
+                  color: "var(--ink)",
+                  fontWeight: 500,
+                  fontFamily: "var(--font-mono)",
+                }}
+              >
+                ${totalCost.toFixed(4)}
+              </strong>
+            </span>
+          </div>
         </div>
-        <Link href="/runs" className="text-sm text-zinc-600 underline">
-          ← all runs
-        </Link>
+        <div style={{ display: "flex", gap: 8 }}>
+          <Link href="/runs" className="btn">
+            ← All runs
+          </Link>
+          <Link href="/" className="btn primary">
+            New brief
+          </Link>
+        </div>
       </div>
 
       {error && (
-        <div className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+        <div
+          style={{
+            margin: "0 0 14px",
+            padding: 10,
+            borderRadius: 6,
+            background: "var(--neg-tint)",
+            color: "var(--neg)",
+            fontSize: 12,
+          }}
+        >
           {error}
         </div>
       )}
 
-      <ProgressFeed
-        events={events}
-        isRunning={isRunning}
-        cumulativeCost={cumulativeCost}
-      />
+      <PipelineStrip events={events} />
 
-      {stage5 && (
-        <>
-          <section className="rounded-lg border border-zinc-200 bg-white p-5">
-            <div className="flex flex-wrap items-baseline justify-between gap-3">
-              <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-700">
-                Verdict
-              </h2>
-              <span className="rounded-full bg-sky-100 px-3 py-1 text-xs font-medium text-sky-900 ring-1 ring-sky-300">
-                {stage5.confidence}
-              </span>
+      {/* Hero grid: Verdict + radar/confidence side-rail */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: prefs.layout === "split" ? "1.25fr 1fr" : "1fr",
+          gap: 16,
+          marginTop: 16,
+        }}
+      >
+        <Verdict
+          ranked={stage5?.ranked_ideas ?? []}
+          stage3={stage3}
+          confidence={stage5?.confidence}
+          selected={selectedIdea}
+          onSelect={setSelectedIdea}
+        />
+        {prefs.layout === "split" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+            <div className="card flush">
+              <div className="card-hd">
+                <div className="card-hd-title">
+                  Stake profile · {top?.headline ?? "select an idea"}
+                </div>
+                {top && (
+                  <span
+                    style={{
+                      fontFamily: "var(--font-mono)",
+                      fontSize: 11,
+                      color: "var(--ink-3)",
+                    }}
+                  >
+                    {top.idea_id}
+                  </span>
+                )}
+              </div>
+              <div style={{ padding: "16px 24px" }}>
+                <StakeRadar values={radarValues} />
+              </div>
             </div>
-            <ol className="mt-3 space-y-2">
-              {stage5.ranked_ideas.map((r) => (
-                <li
-                  key={r.idea_id}
-                  onClick={() => setSelectedIdea(r.idea_id)}
-                  className={`cursor-pointer rounded-md border p-3 transition ${
-                    selectedIdea === r.idea_id
-                      ? "border-emerald-300 bg-emerald-50"
-                      : "border-zinc-100 bg-zinc-50 hover:bg-white"
-                  }`}
+            <div className="card" style={{ background: "var(--surface-2)" }}>
+              <div className="eyebrow" style={{ marginBottom: 6 }}>
+                Synthesis confidence
+              </div>
+              <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+                <span
+                  className="tnum"
+                  style={{
+                    fontFamily: "var(--font-display)",
+                    fontSize: 32,
+                    fontWeight: 600,
+                    letterSpacing: "-0.02em",
+                    color: "var(--accent)",
+                  }}
                 >
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-base font-semibold">#{r.rank}</span>
-                      <span className="font-mono text-xs text-zinc-500">{r.idea_id}</span>
-                      <span className="text-sm font-medium">{r.headline}</span>
-                    </div>
-                    <span className="rounded bg-emerald-600 px-2 py-0.5 text-xs font-medium text-white">
-                      score {r.score.toFixed(2)}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs italic text-zinc-600">{r.text}</p>
-                </li>
-              ))}
-            </ol>
-          </section>
+                  {top ? top.score.toFixed(2) : "—"}
+                </span>
+                <span style={{ fontSize: 13, color: "var(--ink-2)" }}>
+                  {stage5?.confidence ||
+                    (isRunning
+                      ? "running stages, confidence will follow synthesis"
+                      : "awaiting synthesis")}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
 
-          {stage3 && selectedIdea && (
-            <section className="grid gap-4 lg:grid-cols-[1fr_1fr]">
+      {/* Geographic + heatmap row */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "1fr 1fr",
+          gap: 16,
+          marginTop: 16,
+        }}
+      >
+        <div className="card flush">
+          <div className="card-hd">
+            <div className="card-hd-title">Geographic resonance</div>
+            <StakeTabs stake={stake} onChange={setStake} />
+          </div>
+          <div style={{ padding: "20px 24px" }}>
+            {selectedIdea ? (
               <UAEMap
                 scoreByEmirate={emirateScores}
-                metricLabel={`${selectedStake} share for ${selectedIdea}`}
-                selected={null}
+                mapStyle={prefs.mapStyle}
+                metricLabel={`${stake} share for ${selectedIdea}`}
                 onSelect={(emi) =>
-                  setInspector({
+                  setDrawer({
                     emirate: emi,
-                    title: `Sample agents in ${emi}`,
+                    title: `Sample agents in ${emirateLabel(emi)}`,
                   })
                 }
               />
-              <div className="rounded-lg border border-zinc-200 bg-white p-4">
-                <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-                  <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-700">
-                    Stake
-                  </h3>
-                  <div className="flex gap-1 text-xs">
-                    {STAKE_TYPES.map((s) => (
-                      <button
-                        key={s}
-                        onClick={() => setSelectedStake(s)}
-                        className={`rounded px-2 py-1 ${
-                          selectedStake === s
-                            ? "bg-emerald-600 text-white"
-                            : "bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                        }`}
-                      >
-                        {s}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <p className="text-xs text-zinc-600">
-                  Idea: <span className="font-mono">{selectedIdea}</span> · stake:{" "}
-                  <span className="font-medium">{selectedStake}</span>. Click a grid cell on
-                  the right or an emirate above to inspect sample agents from that bucket.
-                </p>
-                <p className="mt-3 text-xs text-zinc-500">
-                  scale: how many of the bucket&apos;s voters picked this idea for this stake
-                </p>
-              </div>
-            </section>
-          )}
+            ) : (
+              <EmptyHint label="Select a ranked idea above" />
+            )}
+          </div>
+        </div>
 
-          {stage3 && selectedIdea && (
-            <SegmentGrid
-              data={stage3.by_nationality_archetype}
-              ideaId={selectedIdea}
-              stake={selectedStake}
-              onCellClick={(nat, arch) =>
-                setInspector({
-                  nationality: nat,
-                  archetype: arch,
-                  title: `Sample ${nat} · ${arch} agents`,
-                })
-              }
-            />
-          )}
-
-          <section className="grid gap-3 lg:grid-cols-2">
-            <div className="rounded-lg border border-zinc-200 bg-white p-4">
-              <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-zinc-700">
-                Key insights
-              </h3>
-              <ul className="list-disc space-y-1 pl-5 text-sm text-zinc-800">
-                {stage5.key_insights.map((s, i) => (
-                  <li key={i}>{s}</li>
-                ))}
-              </ul>
+        <div className="card flush">
+          <div className="card-hd">
+            <div className="card-hd-title">
+              Segment grid · {stake} · {selectedIdea ?? "—"}
             </div>
-            <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">
-              <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-amber-900">
-                What to keep an eye on
-              </h3>
-              <ul className="list-disc space-y-1 pl-5 text-sm text-amber-900">
-                {stage5.watch_outs.map((s, i) => (
-                  <li key={i}>{s}</li>
-                ))}
-              </ul>
+            <span style={{ fontSize: 11, color: "var(--ink-3)" }}>
+              click a cell for sample agents
+            </span>
+          </div>
+          <div style={{ padding: 16 }}>
+            {selectedIdea ? (
+              <Heatmap
+                data={stage3?.by_nationality_archetype ?? null}
+                ideaId={selectedIdea}
+                stake={stake}
+                style={prefs.heatStyle}
+                onCell={(nat, arch) =>
+                  setDrawer({
+                    nationality: nat,
+                    archetype: arch,
+                    title: `Sample ${nat} · ${arch} agents`,
+                  })
+                }
+              />
+            ) : (
+              <EmptyHint label="Select a ranked idea above" />
+            )}
+          </div>
+          {/* legend */}
+          <div
+            style={{
+              padding: "0 16px 14px",
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              fontSize: 11,
+              color: "var(--ink-3)",
+            }}
+          >
+            <span>0</span>
+            <div
+              style={{
+                display: "flex",
+                height: 6,
+                flex: 1,
+                borderRadius: 3,
+                overflow: "hidden",
+              }}
+            >
+              {[
+                "--sent-1",
+                "--sent-2",
+                "--sent-3",
+                "--sent-4",
+                "--sent-5",
+                "--sent-6",
+                "--sent-7",
+              ].map((c) => (
+                <div key={c} style={{ flex: 1, background: `var(${c})` }} />
+              ))}
             </div>
-          </section>
+            <span>1.0</span>
+          </div>
+        </div>
+      </div>
 
-          <details className="rounded-lg border border-zinc-200 bg-white">
-            <summary className="cursor-pointer select-none border-b border-zinc-100 px-4 py-3 text-sm font-semibold uppercase tracking-wide text-zinc-700">
-              Markdown report
-            </summary>
-            <pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap p-4 text-xs leading-relaxed text-zinc-800">
-              {stage5.markdown_report}
-            </pre>
-          </details>
+      <div style={{ marginTop: 16 }}>
+        <Insights
+          insights={stage5?.key_insights ?? []}
+          watchOuts={stage5?.watch_outs ?? []}
+        />
+      </div>
 
-          <section className="text-xs text-zinc-500">
-            duration {stage5.duration_s.toFixed(2)}s · total cost $
-            {stage5.total_cost_usd.toFixed(4)} · stages{" "}
-            {Object.entries(stage5.stage_costs)
-              .filter(([, v]) => v > 0)
-              .map(([k, v]) => `${k} $${v.toFixed(4)}`)
-              .join(" · ")}
-          </section>
-        </>
+      {/* Markdown report */}
+      {stage5?.markdown_report && (
+        <details
+          className="card"
+          style={{ marginTop: 16, padding: 0 }}
+        >
+          <summary
+            style={{
+              cursor: "pointer",
+              listStyle: "none",
+              padding: "14px 24px",
+              borderBottom: "1px solid var(--hairline)",
+              fontSize: 11,
+              fontWeight: 500,
+              textTransform: "uppercase",
+              letterSpacing: ".08em",
+              color: "var(--ink-2)",
+            }}
+          >
+            Markdown report
+          </summary>
+          <pre
+            className="scroll"
+            style={{
+              maxHeight: "28rem",
+              overflow: "auto",
+              whiteSpace: "pre-wrap",
+              padding: "16px 24px",
+              fontSize: 12,
+              lineHeight: 1.6,
+              color: "var(--ink)",
+              fontFamily: "var(--font-mono)",
+              margin: 0,
+            }}
+          >
+            {stage5.markdown_report}
+          </pre>
+        </details>
       )}
 
-      <AgentInspector filter={inspector} onClose={() => setInspector(null)} />
-    </main>
+      {/* Footer meta */}
+      <div
+        style={{
+          display: "flex",
+          gap: 24,
+          marginTop: 24,
+          paddingTop: 16,
+          borderTop: "1px solid var(--hairline)",
+          fontSize: 11,
+          color: "var(--ink-3)",
+          fontFamily: "var(--font-mono)",
+          flexWrap: "wrap",
+        }}
+      >
+        <span>run · {runId}</span>
+        {runMeta?.created_at && (
+          <span>created · {new Date(runMeta.created_at).toLocaleString()}</span>
+        )}
+        {runMeta?.completed_at && (
+          <span>finished · {new Date(runMeta.completed_at).toLocaleString()}</span>
+        )}
+        <span>engine · synth-pop-v0.4</span>
+        <span>llm · mock-or-real per backend</span>
+      </div>
+
+      <AgentDrawer
+        open={!!drawer}
+        filter={drawer}
+        onClose={() => setDrawer(null)}
+      />
+    </div>
   );
+}
+
+function StakeTabs({ stake, onChange }: { stake: Stake; onChange: (s: Stake) => void }) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        gap: 2,
+        padding: 3,
+        background: "var(--surface-2)",
+        borderRadius: 6,
+        border: "1px solid var(--hairline)",
+      }}
+    >
+      {STAKES.map((s) => (
+        <button
+          key={s}
+          onClick={() => onChange(s)}
+          className="btn"
+          style={{
+            background: stake === s ? "var(--surface)" : "transparent",
+            border: "none",
+            boxShadow: stake === s ? "var(--sh-1)" : "none",
+            padding: "5px 12px",
+            fontSize: 12,
+            textTransform: "capitalize",
+          }}
+        >
+          {s}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function EmptyHint({ label }: { label: string }) {
+  return (
+    <div
+      style={{
+        padding: "32px 16px",
+        textAlign: "center",
+        fontSize: 12,
+        color: "var(--ink-3)",
+      }}
+    >
+      {label}
+    </div>
+  );
+}
+
+function pickBriefIdea(run: RunDetail | null): string | null {
+  if (!run) return null;
+  const b = run.brief as Record<string, unknown>;
+  const c = (b.campaign_text as string) || (b.goal_text as string) || "";
+  if (!c) return null;
+  return c.length > 200 ? c.slice(0, 200) + "…" : c;
+}
+
+function pickBriefMeta(run: RunDetail | null): {
+  mode?: string;
+  sample_size?: number;
+  rounds?: number;
+} {
+  if (!run) return {};
+  const b = run.brief as Record<string, unknown>;
+  return {
+    mode: b.mode as string | undefined,
+    sample_size: b.sample_size as number | undefined,
+    rounds: b.rounds as number | undefined,
+  };
 }

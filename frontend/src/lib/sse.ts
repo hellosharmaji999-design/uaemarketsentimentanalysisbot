@@ -3,7 +3,7 @@ import { API_BASE } from "./api";
 export type StreamEvent = {
   stage: string;
   event_type: string;
-  payload: Record<string, any>;
+  payload: Record<string, unknown>;
   ts: string;
 };
 
@@ -28,7 +28,11 @@ export function streamRun(runId: string, handlers: StreamHandlers): () => void {
         es.close();
         if (data.event_type === "pipeline_failed") {
           handlers.onError?.(
-            new Error(String((data.payload as any)?.error ?? "pipeline failed")),
+            new Error(
+              String(
+                (data.payload as { error?: unknown })?.error ?? "pipeline failed",
+              ),
+            ),
           );
         } else {
           handlers.onComplete?.();

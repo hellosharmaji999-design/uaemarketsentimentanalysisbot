@@ -5,13 +5,13 @@ import { useRouter } from "next/navigation";
 import { api, AgentSummary } from "@/lib/api";
 
 const NATIONALITIES = [
-  "emirati",
-  "western_expat",
-  "arab_expat",
-  "south_asian_professional",
-  "south_asian_working_class",
-  "filipino_se_asian",
-  "other",
+  { id: "emirati", label: "Emirati" },
+  { id: "western_expat", label: "Western expat" },
+  { id: "arab_expat", label: "Arab expat" },
+  { id: "south_asian_professional", label: "S. Asian professional" },
+  { id: "south_asian_working_class", label: "S. Asian working-class" },
+  { id: "filipino_se_asian", label: "Filipino / SE Asian" },
+  { id: "other", label: "Other" },
 ];
 
 const LANGUAGES = [
@@ -51,9 +51,9 @@ export default function Home() {
   const [segments, setSegments] = useState<string[]>([]);
   const [languages, setLanguages] = useState<string[]>([]);
   const [topN, setTopN] = useState(6);
-  const [sampleSize, setSampleSize] = useState(80);
+  const [sample, setSample] = useState(80);
   const [rounds, setRounds] = useState(4);
-  const [networkSize, setNetworkSize] = useState(50);
+  const [network, setNetwork] = useState(50);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<AgentSummary | null>(null);
@@ -78,9 +78,9 @@ export default function Home() {
               brand_context: brand || undefined,
               target_segments: segments.length ? segments : undefined,
               language_constraints: languages.length ? languages : undefined,
-              sample_size: sampleSize,
+              sample_size: sample,
               rounds,
-              network_size: networkSize,
+              network_size: network,
             }
           : {
               mode,
@@ -89,9 +89,9 @@ export default function Home() {
               target_segments: segments.length ? segments : undefined,
               language_constraints: languages.length ? languages : undefined,
               top_n: topN,
-              sample_size: sampleSize,
+              sample_size: sample,
               rounds,
-              network_size: networkSize,
+              network_size: network,
             };
       const res = await api.startFull(body);
       router.push(`/runs/${res.run_id}`);
@@ -101,193 +101,325 @@ export default function Home() {
     }
   }
 
+  const disabled =
+    submitting ||
+    (mode === "reaction" ? campaign.trim().length < 4 : goal.trim().length < 4);
+
+  const populationLabel = summary
+    ? `${summary.total.toLocaleString()} agents · ${
+        Object.keys(summary.by_nationality).length
+      } nationalities · ${Object.keys(summary.by_archetype).length} archetypes`
+    : "loading population…";
+
   return (
-    <main className="mx-auto max-w-3xl px-6 py-10">
-      <h1 className="text-2xl font-semibold tracking-tight">New brief</h1>
-      <p className="mt-1 text-sm text-zinc-600">
-        Submit a campaign or a goal and the engine runs all five pipeline stages against the
-        synthetic UAE population
-        {summary && <span className="font-medium"> ({summary.total} agents)</span>}.
+    <div className="page narrow">
+      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", marginBottom: 4 }}>
+        <div className="eyebrow">Compose</div>
+        <span style={{ fontSize: 12, color: "var(--ink-2)", fontFamily: "var(--font-mono)" }}>
+          {populationLabel}
+        </span>
+      </div>
+      <h1 style={{ fontSize: 36, fontWeight: 600, letterSpacing: "-0.02em", marginTop: 8 }}>
+        New brief
+      </h1>
+      <p style={{ fontSize: 15, color: "var(--ink-2)", marginTop: 8, maxWidth: 640 }}>
+        Submit a campaign or a marketing goal. The engine runs all five pipeline stages —
+        generate, adversarial, stakes, equilibrium, synthesis — against the synthetic UAE
+        population and returns a ranked verdict with regional + segment evidence.
       </p>
 
-      <div className="mt-6 rounded-lg border border-zinc-200 bg-white p-5">
-        <div className="mb-4 inline-flex rounded-md border border-zinc-300 p-0.5 text-sm">
-          {(["reaction", "generate"] as const).map((m) => (
-            <button
-              key={m}
-              onClick={() => setMode(m)}
-              className={`rounded px-3 py-1 ${
-                mode === m
-                  ? "bg-zinc-900 text-white"
-                  : "text-zinc-700 hover:bg-zinc-100"
-              }`}
-            >
-              {m}
-            </button>
-          ))}
-          <span className="ml-3 self-center text-xs text-zinc-500">
-            {mode === "reaction"
-              ? "judge a specific campaign"
-              : "produce 20 ideas from a goal, auto-rank a diverse subset"}
-          </span>
-        </div>
+      {/* Mode toggle */}
+      <div
+        style={{
+          display: "flex",
+          gap: 4,
+          padding: 4,
+          background: "var(--surface-2)",
+          border: "1px solid var(--hairline)",
+          borderRadius: "var(--r-3)",
+          marginTop: 28,
+          width: "fit-content",
+        }}
+      >
+        {[
+          { id: "reaction" as const, label: "Reaction", sub: "Judge a specific campaign" },
+          { id: "generate" as const, label: "Generate", sub: "Ideas from a goal, ranked" },
+        ].map((m) => (
+          <button
+            key={m.id}
+            onClick={() => setMode(m.id)}
+            className="btn"
+            style={{
+              background: mode === m.id ? "var(--surface)" : "transparent",
+              border: "none",
+              boxShadow: mode === m.id ? "var(--sh-1)" : "none",
+              padding: "8px 16px",
+              flexDirection: "column",
+              alignItems: "flex-start",
+              gap: 1,
+            }}
+          >
+            <span style={{ fontWeight: 500, fontSize: 13 }}>{m.label}</span>
+            <span style={{ fontSize: 11, color: "var(--ink-2)" }}>{m.sub}</span>
+          </button>
+        ))}
+      </div>
 
-        {mode === "reaction" ? (
-          <>
-            <label className="text-sm font-medium text-zinc-700">Campaign</label>
-            <textarea
-              value={campaign}
-              onChange={(e) => setCampaign(e.target.value)}
-              rows={3}
-              className="mt-1 w-full rounded-md border border-zinc-300 p-2 text-sm shadow-sm focus:border-zinc-900 focus:outline-none"
-            />
-            <div className="mt-2 flex flex-wrap gap-2">
-              {PRESETS.map((p) => (
-                <button
-                  key={p.label}
-                  onClick={() => setCampaign(p.text)}
-                  className="rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-xs text-zinc-700 hover:bg-zinc-100"
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          </>
-        ) : (
-          <>
-            <label className="text-sm font-medium text-zinc-700">Marketing goal</label>
-            <textarea
-              value={goal}
-              onChange={(e) => setGoal(e.target.value)}
-              rows={3}
-              className="mt-1 w-full rounded-md border border-zinc-300 p-2 text-sm shadow-sm focus:border-zinc-900 focus:outline-none"
-            />
-            <label className="mt-3 block text-xs text-zinc-600">
-              ideas to evaluate downstream:{" "}
-              <input
-                type="number"
-                min={2}
-                max={10}
-                value={topN}
-                onChange={(e) => setTopN(Number(e.target.value) || 6)}
-                className="ml-1 w-12 rounded border border-zinc-300 px-2 py-1 text-xs"
-              />
-            </label>
-          </>
-        )}
-
-        <details className="mt-5">
-          <summary className="cursor-pointer select-none text-xs font-medium uppercase tracking-wide text-zinc-500">
-            Optional context
-          </summary>
-          <div className="mt-3 space-y-3">
-            <div>
-              <label className="text-sm font-medium text-zinc-700">Brand context</label>
+      {/* Main composer card */}
+      <div className="card" style={{ marginTop: 20, padding: 0 }}>
+        <div style={{ padding: "20px 24px 16px" }}>
+          {mode === "reaction" ? (
+            <div className="fld">
+              <label className="fld-label">Campaign · what&apos;s being proposed</label>
               <textarea
-                value={brand}
-                onChange={(e) => setBrand(e.target.value)}
-                rows={2}
-                className="mt-1 w-full rounded-md border border-zinc-300 p-2 text-sm shadow-sm focus:border-zinc-900 focus:outline-none"
+                className="textarea"
+                rows={3}
+                value={campaign}
+                onChange={(e) => setCampaign(e.target.value)}
               />
-            </div>
-            <div>
-              <div className="text-sm font-medium text-zinc-700">Target segments</div>
-              <div className="mt-1 flex flex-wrap gap-1">
-                {NATIONALITIES.map((n) => (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+                <span
+                  style={{
+                    fontSize: 11,
+                    color: "var(--ink-3)",
+                    marginRight: 4,
+                    alignSelf: "center",
+                    textTransform: "uppercase",
+                    letterSpacing: ".06em",
+                  }}
+                >
+                  Preset
+                </span>
+                {PRESETS.map((p) => (
                   <button
-                    key={n}
-                    onClick={() => toggle(segments, n, setSegments)}
-                    className={`rounded-full border px-2.5 py-0.5 text-xs ${
-                      segments.includes(n)
-                        ? "border-emerald-300 bg-emerald-50 text-emerald-900"
-                        : "border-zinc-200 bg-white text-zinc-700"
-                    }`}
+                    key={p.label}
+                    className="chip"
+                    onClick={() => setCampaign(p.text)}
                   >
-                    {n}
+                    {p.label}
                   </button>
                 ))}
               </div>
             </div>
-            <div>
-              <div className="text-sm font-medium text-zinc-700">Language constraints</div>
-              <div className="mt-1 flex flex-wrap gap-1">
-                {LANGUAGES.map((l) => (
-                  <button
-                    key={l}
-                    onClick={() => toggle(languages, l, setLanguages)}
-                    className={`rounded-full border px-2.5 py-0.5 text-xs ${
-                      languages.includes(l)
-                        ? "border-emerald-300 bg-emerald-50 text-emerald-900"
-                        : "border-zinc-200 bg-white text-zinc-700"
-                    }`}
-                  >
-                    {l}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="grid grid-cols-3 gap-3 text-xs text-zinc-600">
-              <label>
-                stakes n
-                <input
-                  type="number"
-                  min={20}
-                  max={200}
-                  value={sampleSize}
-                  onChange={(e) => setSampleSize(Number(e.target.value) || 80)}
-                  className="mt-1 w-full rounded border border-zinc-300 px-2 py-1"
+          ) : (
+            <>
+              <div className="fld">
+                <label className="fld-label">Marketing goal</label>
+                <textarea
+                  className="textarea"
+                  rows={3}
+                  value={goal}
+                  onChange={(e) => setGoal(e.target.value)}
                 />
-              </label>
-              <label>
-                rounds
+              </div>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 10,
+                  marginTop: 12,
+                  fontSize: 13,
+                  color: "var(--ink-2)",
+                }}
+              >
+                <span>Evaluate top</span>
                 <input
+                  className="input"
                   type="number"
                   min={2}
-                  max={6}
-                  value={rounds}
-                  onChange={(e) => setRounds(Number(e.target.value) || 4)}
-                  className="mt-1 w-full rounded border border-zinc-300 px-2 py-1"
+                  max={10}
+                  value={topN}
+                  onChange={(e) => setTopN(+e.target.value || 6)}
+                  style={{ width: 56, padding: "5px 8px", textAlign: "center" }}
                 />
-              </label>
-              <label>
-                network
-                <input
-                  type="number"
-                  min={10}
-                  max={80}
-                  value={networkSize}
-                  onChange={(e) => setNetworkSize(Number(e.target.value) || 50)}
-                  className="mt-1 w-full rounded border border-zinc-300 px-2 py-1"
-                />
-              </label>
-            </div>
+                <span>ideas downstream from the generated pool</span>
+              </div>
+            </>
+          )}
+        </div>
+
+        <div style={{ borderTop: "1px solid var(--hairline)" }} />
+
+        <div style={{ padding: "16px 24px" }}>
+          <div className="fld">
+            <label className="fld-label">Brand context · voice, positioning, jurisdiction</label>
+            <textarea
+              className="textarea"
+              rows={2}
+              value={brand}
+              onChange={(e) => setBrand(e.target.value)}
+            />
           </div>
-        </details>
+        </div>
+
+        <div style={{ borderTop: "1px solid var(--hairline)" }} />
+
+        {/* Targeting */}
+        <div style={{ padding: "16px 24px" }}>
+          <div className="fld-label" style={{ marginBottom: 10 }}>
+            Target segments
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {NATIONALITIES.map((n) => (
+              <button
+                key={n.id}
+                className={`chip ${segments.includes(n.id) ? "active" : ""}`}
+                onClick={() => toggle(segments, n.id, setSegments)}
+              >
+                {n.label}
+              </button>
+            ))}
+          </div>
+          <div className="fld-label" style={{ marginTop: 18, marginBottom: 10 }}>
+            Language constraints
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {LANGUAGES.map((l) => (
+              <button
+                key={l}
+                className={`chip ${languages.includes(l) ? "active" : ""}`}
+                onClick={() => toggle(languages, l, setLanguages)}
+              >
+                {l.replace(/_/g, " ")}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div style={{ borderTop: "1px solid var(--hairline)" }} />
+
+        {/* Engine knobs */}
+        <div
+          style={{
+            padding: "16px 24px",
+            display: "grid",
+            gridTemplateColumns: "repeat(3, 1fr)",
+            gap: 16,
+          }}
+        >
+          {[
+            { label: "Sample size · n", v: sample, set: setSample, min: 20, max: 200, hint: "agents per stake vote" },
+            { label: "Adversarial rounds", v: rounds, set: setRounds, min: 2, max: 6, hint: "until equilibrium" },
+            { label: "Network size", v: network, set: setNetwork, min: 10, max: 80, hint: "social-graph fanout" },
+          ].map((k) => (
+            <div key={k.label}>
+              <div
+                style={{
+                  fontSize: 11,
+                  color: "var(--ink-2)",
+                  textTransform: "uppercase",
+                  letterSpacing: ".06em",
+                  marginBottom: 6,
+                }}
+              >
+                {k.label}
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <input
+                  type="range"
+                  min={k.min}
+                  max={k.max}
+                  value={k.v}
+                  onChange={(e) => k.set(+e.target.value)}
+                  style={{ flex: 1, accentColor: "var(--accent)" }}
+                />
+                <span
+                  className="tnum"
+                  style={{
+                    fontFamily: "var(--font-mono)",
+                    fontSize: 13,
+                    minWidth: 28,
+                    textAlign: "right",
+                  }}
+                >
+                  {k.v}
+                </span>
+              </div>
+              <div style={{ fontSize: 11, color: "var(--ink-3)", marginTop: 4 }}>{k.hint}</div>
+            </div>
+          ))}
+        </div>
 
         {error && (
-          <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          <div
+            style={{
+              margin: "0 24px 12px",
+              padding: 10,
+              borderRadius: 6,
+              background: "var(--neg-tint)",
+              color: "var(--neg)",
+              fontSize: 12,
+            }}
+          >
             {error}
           </div>
         )}
 
-        <div className="mt-5 flex items-center justify-between">
-          <span className="text-xs text-zinc-500">
-            on submit you&apos;ll redirect to the run page with live progress
-          </span>
+        <div style={{ borderTop: "1px solid var(--hairline)" }} />
+
+        {/* Submit */}
+        <div
+          style={{
+            padding: "16px 24px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            background: "var(--surface-2)",
+            borderBottomLeftRadius: "var(--r-4)",
+            borderBottomRightRadius: "var(--r-4)",
+          }}
+        >
+          <div style={{ fontSize: 12, color: "var(--ink-2)" }}>
+            On submit · redirect to the run page with live progress
+          </div>
           <button
+            className="btn primary lg"
             onClick={submit}
-            disabled={
-              submitting ||
-              (mode === "reaction"
-                ? campaign.trim().length < 4
-                : goal.trim().length < 4)
-            }
-            className="rounded-md bg-zinc-900 px-5 py-2 text-sm font-medium text-white shadow-sm hover:bg-zinc-800 disabled:cursor-not-allowed disabled:bg-zinc-400"
+            disabled={disabled}
           >
             {submitting ? "Starting…" : "Run pipeline"}
+            <span className="kbd">⌘ ⏎</span>
           </button>
         </div>
       </div>
-    </main>
+
+      {/* Pipeline preview */}
+      <div style={{ marginTop: 28 }}>
+        <div className="eyebrow" style={{ marginBottom: 10 }}>
+          Pipeline · 5 stages
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 8 }}>
+          {[
+            ["1", "Generate", "Produce ideas from goal or seed"],
+            ["2", "Adversarial", "Stress-test against critics"],
+            ["3", "Stakes", "Vote on attention · money · social · action"],
+            ["4", "Equilibrium", "Iterate until stable"],
+            ["5", "Synthesis", "Rank, distill insights, draft report"],
+          ].map(([n, t, s]) => (
+            <div key={n} className="card" style={{ padding: 14 }}>
+              <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                <span
+                  className="tnum"
+                  style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--ink-3)" }}
+                >
+                  0{n}
+                </span>
+                <div style={{ fontWeight: 500, fontSize: 13 }}>{t}</div>
+              </div>
+              <div
+                style={{
+                  fontSize: 11,
+                  color: "var(--ink-2)",
+                  marginTop: 6,
+                  lineHeight: 1.45,
+                }}
+              >
+                {s}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }

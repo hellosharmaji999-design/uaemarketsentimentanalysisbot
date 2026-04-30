@@ -1,0 +1,341 @@
+/* ============================================================
+   First.tech Design System — Core tokens
+   Colors + Typography (base + semantic)
+   ============================================================ */
+
+/* Typography ----------------------------------------------- */
+/* Primary: Söhne-adjacent grotesque for UI + body.
+   Google Fonts substitute: Inter Tight (body/UI), Fraunces is AVOIDED.
+   Display: DM Serif Display is AVOIDED. Using Instrument Serif as an
+   editorial accent only for large marketing/report display heads.
+   Arabic: IBM Plex Sans Arabic (bilingual GCC contexts). */
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap');
+
+/* Brand typeface — Play (user-supplied) */
+@font-face {
+  font-family: 'Play';
+  src: url('fonts/Play-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Play';
+  src: url('fonts/Play-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* ---- Font families ---- */
+  --ft-font-sans: 'Play', 'Helvetica Neue', Arial, system-ui, sans-serif;
+  --ft-font-arabic: 'IBM Plex Sans Arabic', 'Inter Tight', sans-serif;
+  --ft-font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --ft-font-editorial: 'Instrument Serif', Georgia, 'Times New Roman', serif;
+
+  /* ---- Type scale (8pt baseline, tight tracking on display) ---- */
+  --ft-text-11: 0.6875rem;  /* 11 — legal / microcopy */
+  --ft-text-12: 0.75rem;    /* 12 — caption / eyebrow */
+  --ft-text-14: 0.875rem;   /* 14 — UI body sm */
+  --ft-text-16: 1rem;       /* 16 — body */
+  --ft-text-18: 1.125rem;   /* 18 — body lg */
+  --ft-text-20: 1.25rem;    /* 20 — h5 */
+  --ft-text-24: 1.5rem;     /* 24 — h4 */
+  --ft-text-32: 2rem;       /* 32 — h3 */
+  --ft-text-44: 2.75rem;    /* 44 — h2 */
+  --ft-text-64: 4rem;       /* 64 — h1 */
+  --ft-text-88: 5.5rem;     /* 88 — display */
+
+  --ft-leading-tight: 1.05;
+  --ft-leading-snug: 1.2;
+  --ft-leading-normal: 1.45;
+  --ft-leading-relaxed: 1.6;
+
+  --ft-tracking-display: -0.03em;
+  --ft-tracking-head: -0.015em;
+  --ft-tracking-body: 0;
+  --ft-tracking-eyebrow: 0.12em;
+
+  /* ---- Brand colors ---- */
+  /* Flagship crimson, sampled from the logo */
+  --ft-red-900: #6b0210;
+  --ft-red-800: #8a0517;
+  --ft-red-700: #AF0519;   /* PRIMARY brand red */
+  --ft-red-600: #c4112a;
+  --ft-red-500: #d8223c;
+  --ft-red-400: #e8556a;
+  --ft-red-200: #f5c2ca;
+  --ft-red-100: #fbe5e8;
+  --ft-red-050: #fdf3f5;
+
+  /* Ink — high-contrast institutional neutrals */
+  --ft-ink-950: #0a0a0b;   /* near-black, canvas for dark mode */
+  --ft-ink-900: #141417;   /* primary ink */
+  --ft-ink-800: #1f1f24;
+  --ft-ink-700: #2f2f36;
+  --ft-ink-600: #4a4a54;
+  --ft-ink-500: #6b6b76;
+  --ft-ink-400: #8e8e98;
+  --ft-ink-300: #b4b4bd;
+  --ft-ink-200: #d4d4db;
+  --ft-ink-100: #e8e8ec;
+  --ft-ink-050: #f4f4f6;
+
+  /* Paper — warm neutral for institutional surfaces */
+  --ft-paper-500: #e9e4dc;
+  --ft-paper-300: #f2ede5;
+  --ft-paper-200: #f7f3ec;
+  --ft-paper-100: #fbf8f2;  /* primary paper surface */
+  --ft-paper-050: #fdfbf6;
+
+  /* Semantic accents (used sparingly — First.tech is a mono-accent brand) */
+  --ft-gold-500: #b8923a;   /* capital / premium moments */
+  --ft-gold-100: #f5ecd4;
+  --ft-ok-500: #1f7a4d;     /* live / profitable */
+  --ft-ok-100: #dcf0e4;
+  --ft-warn-500: #b8701c;   /* in-progress / build */
+  --ft-warn-100: #fae8cf;
+  --ft-info-500: #1e4fa8;   /* informational */
+  --ft-info-100: #dfe8f7;
+
+  /* ---- Surfaces (light theme defaults) ---- */
+  --ft-bg: var(--ft-paper-100);
+  --ft-bg-raised: #ffffff;
+  --ft-bg-sunken: var(--ft-paper-200);
+  --ft-bg-inverse: var(--ft-ink-950);
+
+  --ft-fg: var(--ft-ink-900);
+  --ft-fg-muted: var(--ft-ink-600);
+  --ft-fg-subtle: var(--ft-ink-400);
+  --ft-fg-inverse: var(--ft-paper-100);
+  --ft-fg-brand: var(--ft-red-700);
+
+  --ft-border: var(--ft-ink-200);
+  --ft-border-strong: var(--ft-ink-900);
+  --ft-border-subtle: var(--ft-ink-100);
+
+  /* ---- Spacing (4pt) ---- */
+  --ft-space-1: 4px;
+  --ft-space-2: 8px;
+  --ft-space-3: 12px;
+  --ft-space-4: 16px;
+  --ft-space-5: 20px;
+  --ft-space-6: 24px;
+  --ft-space-8: 32px;
+  --ft-space-10: 40px;
+  --ft-space-12: 48px;
+  --ft-space-16: 64px;
+  --ft-space-20: 80px;
+  --ft-space-24: 96px;
+  --ft-space-32: 128px;
+
+  /* ---- Radii — institutional: small, restrained ---- */
+  --ft-radius-none: 0;
+  --ft-radius-xs: 2px;
+  --ft-radius-sm: 4px;
+  --ft-radius-md: 6px;
+  --ft-radius-lg: 10px;
+  --ft-radius-pill: 999px;
+
+  /* ---- Borders ---- */
+  --ft-stroke-hairline: 1px;
+  --ft-stroke-medium: 1.5px;
+  --ft-stroke-bold: 2px;
+
+  /* ---- Elevation — flat, crisp. Shadows are structural not decorative ---- */
+  --ft-shadow-xs: 0 1px 0 rgba(20, 20, 23, 0.04);
+  --ft-shadow-sm: 0 1px 2px rgba(20, 20, 23, 0.06), 0 1px 1px rgba(20, 20, 23, 0.04);
+  --ft-shadow-md: 0 4px 12px rgba(20, 20, 23, 0.08), 0 1px 2px rgba(20, 20, 23, 0.05);
+  --ft-shadow-lg: 0 12px 32px rgba(20, 20, 23, 0.12), 0 2px 6px rgba(20, 20, 23, 0.06);
+  --ft-shadow-inset: inset 0 0 0 1px rgba(20, 20, 23, 0.06);
+
+  /* ---- Motion ---- */
+  --ft-ease-standard: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ft-ease-entrance: cubic-bezier(0.16, 0.84, 0.32, 1);
+  --ft-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ft-dur-fast: 120ms;
+  --ft-dur-base: 200ms;
+  --ft-dur-slow: 320ms;
+
+  /* ---- Max widths ---- */
+  --ft-max-text: 68ch;
+  --ft-max-prose: 720px;
+  --ft-max-container: 1280px;
+  --ft-max-wide: 1440px;
+}
+
+/* Dark canvas override — used on inverse sections, not a full theme */
+[data-theme="inverse"] {
+  --ft-bg: var(--ft-ink-950);
+  --ft-bg-raised: var(--ft-ink-900);
+  --ft-bg-sunken: #000;
+  --ft-fg: var(--ft-paper-100);
+  --ft-fg-muted: var(--ft-ink-300);
+  --ft-fg-subtle: var(--ft-ink-500);
+  --ft-border: rgba(255,255,255,0.12);
+  --ft-border-subtle: rgba(255,255,255,0.06);
+  --ft-border-strong: var(--ft-paper-100);
+}
+
+/* ============================================================
+   Semantic element styles
+   ============================================================ */
+
+html, body {
+  font-family: var(--ft-font-sans);
+  font-size: var(--ft-text-16);
+  line-height: var(--ft-leading-normal);
+  color: var(--ft-fg);
+  background: var(--ft-bg);
+  font-feature-settings: 'ss01', 'cv11';
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Display — editorial serif, used sparingly for hero moments */
+.ft-display {
+  font-family: var(--ft-font-editorial);
+  font-weight: 400;
+  font-size: var(--ft-text-88);
+  line-height: var(--ft-leading-tight);
+  letter-spacing: var(--ft-tracking-display);
+  color: var(--ft-fg);
+}
+.ft-display-italic { font-style: italic; }
+
+/* Headings — grotesque, tight, confident */
+.ft-h1, h1 {
+  font-family: var(--ft-font-sans);
+  font-weight: 700;
+  font-size: var(--ft-text-64);
+  line-height: var(--ft-leading-tight);
+  letter-spacing: var(--ft-tracking-display);
+  color: var(--ft-fg);
+  margin: 0;
+}
+.ft-h2, h2 {
+  font-family: var(--ft-font-sans);
+  font-weight: 700;
+  font-size: var(--ft-text-44);
+  line-height: var(--ft-leading-snug);
+  letter-spacing: var(--ft-tracking-head);
+  color: var(--ft-fg);
+  margin: 0;
+}
+.ft-h3, h3 {
+  font-family: var(--ft-font-sans);
+  font-weight: 700;
+  font-size: var(--ft-text-32);
+  line-height: var(--ft-leading-snug);
+  letter-spacing: var(--ft-tracking-head);
+  color: var(--ft-fg);
+  margin: 0;
+}
+.ft-h4, h4 {
+  font-family: var(--ft-font-sans);
+  font-weight: 700;
+  font-size: var(--ft-text-24);
+  line-height: var(--ft-leading-snug);
+  letter-spacing: var(--ft-tracking-head);
+  color: var(--ft-fg);
+  margin: 0;
+}
+.ft-h5, h5 {
+  font-family: var(--ft-font-sans);
+  font-weight: 700;
+  font-size: var(--ft-text-20);
+  line-height: var(--ft-leading-snug);
+  color: var(--ft-fg);
+  margin: 0;
+}
+
+/* Eyebrow — uppercase micro-label, used above section titles */
+.ft-eyebrow {
+  font-family: var(--ft-font-sans);
+  font-weight: 700;
+  font-size: var(--ft-text-12);
+  text-transform: uppercase;
+  letter-spacing: var(--ft-tracking-eyebrow);
+  color: var(--ft-fg-muted);
+}
+
+/* Body */
+.ft-body, p {
+  font-family: var(--ft-font-sans);
+  font-weight: 400;
+  font-size: var(--ft-text-16);
+  line-height: var(--ft-leading-relaxed);
+  color: var(--ft-fg);
+  max-width: var(--ft-max-text);
+  text-wrap: pretty;
+}
+.ft-body-lg {
+  font-size: var(--ft-text-18);
+  line-height: var(--ft-leading-relaxed);
+}
+.ft-body-sm {
+  font-size: var(--ft-text-14);
+  line-height: var(--ft-leading-normal);
+}
+
+/* Caption / legal */
+.ft-caption {
+  font-size: var(--ft-text-12);
+  line-height: var(--ft-leading-normal);
+  color: var(--ft-fg-muted);
+}
+.ft-legal {
+  font-size: var(--ft-text-11);
+  line-height: var(--ft-leading-normal);
+  color: var(--ft-fg-subtle);
+  letter-spacing: 0.01em;
+}
+
+/* Numeric / data — tabular figures for financial readouts */
+.ft-numeric {
+  font-family: var(--ft-font-sans);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum', 'cv11';
+}
+.ft-stat {
+  font-family: var(--ft-font-sans);
+  font-weight: 700;
+  font-size: var(--ft-text-64);
+  line-height: 1;
+  letter-spacing: var(--ft-tracking-display);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Code / mono */
+code, .ft-code {
+  font-family: var(--ft-font-mono);
+  font-size: 0.92em;
+  background: var(--ft-bg-sunken);
+  padding: 0.1em 0.35em;
+  border-radius: var(--ft-radius-xs);
+  border: 1px solid var(--ft-border-subtle);
+}
+
+/* Inline accents */
+a {
+  color: var(--ft-fg-brand);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: color var(--ft-dur-fast) var(--ft-ease-standard);
+}
+a:hover { color: var(--ft-red-800); }
+
+strong, b { font-weight: 700; color: var(--ft-fg); }
+hr {
+  border: 0;
+  border-top: 1px solid var(--ft-border);
+  margin: var(--ft-space-8) 0;
+}
+
+/* Selection */
+::selection {
+  background: var(--ft-red-700);
+  color: var(--ft-paper-100);
+}
